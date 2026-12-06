@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # PG-07 / PG-48: fotos de máquinas. Se guardan fuera de cualquier carpeta pública y solo se ven con un
     # enlace firmado que vence (máximo 60 minutos).
     fotos_dir: str = "./uploads/fotos"
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_bucket: str = "fotos"
     foto_max_mb: int = 10
     foto_max_px: int = 1280
     foto_enlace_minutos: int = 60
