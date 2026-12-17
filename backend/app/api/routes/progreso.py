@@ -7,7 +7,9 @@ from app.api.deps import usuario_actual
 from app.db.base import ahora
 from app.db.session import get_db
 from app.models import Usuario
-from app.schemas.progreso import AlertasOut, ConstanciaOut, EjercicioDetalleOut, EjerciciosUsadosOut, HistorialOut
+from app.schemas.progreso import (
+    AlertasOut, ConstanciaOut, EjercicioDetalleOut, EjerciciosUsadosOut, HistorialOut, ReporteSemanalOut,
+)
 from app.services import progreso_service
 
 router = APIRouter(prefix="/progreso", tags=["Progreso"])
@@ -52,3 +54,10 @@ def ejercicio(ejercicio_id: int, fecha: date | None = FechaLocal, db: Session = 
 def alertas(fecha: date | None = FechaLocal, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     """PG-42: volviste después de una ausencia. PG-43: ejercicios estancados."""
     return progreso_service.alertas(db, usuario, fecha or ahora().date())
+
+
+@router.post("/reporte-semanal", response_model=ReporteSemanalOut)
+def reporte_semanal(fecha: date | None = FechaLocal, db: Session = Depends(get_db),
+                    usuario: Usuario = Depends(usuario_actual)):
+    """Envía por correo el resumen semanal de entrenamientos al usuario autenticado."""
+    return progreso_service.enviar_reporte_semanal(db, usuario, fecha or ahora().date())

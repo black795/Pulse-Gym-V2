@@ -1,13 +1,31 @@
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { IconArrowLeft, IconChevronDown, IconPulse } from './Icons';
+import { IconArrowLeft, IconChevronDown, IconEye, IconEyeOff, IconPulse } from './Icons';
 
-export function Campo({ etiqueta, ayuda, error, ...props }: { etiqueta: string; ayuda?: string; error?: string | null } & InputHTMLAttributes<HTMLInputElement>) {
+export function Campo({ etiqueta, ayuda, error, type, ...props }: { etiqueta: string; ayuda?: string; error?: string | null } & InputHTMLAttributes<HTMLInputElement>) {
   const id = useId();
+  const esPassword = type === 'password';
+  const [mostrar, setMostrar] = useState(false);
+  const inputTipo = esPassword ? (mostrar ? 'text' : 'password') : type;
   return (
     <div className="campo">
       <label htmlFor={id}>{etiqueta}</label>
-      <input id={id} className="input" aria-invalid={!!error} aria-describedby={`${id}-a`} {...props} />
+      {esPassword ? (
+        <div className="input-password-wrap">
+          <input id={id} type={inputTipo} className="input" aria-invalid={!!error} aria-describedby={`${id}-a`} {...props} />
+          <button
+            type="button"
+            className="btn-ver-password"
+            aria-label={mostrar ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            aria-pressed={mostrar}
+            onClick={() => setMostrar(v => !v)}
+          >
+            {mostrar ? <IconEyeOff width={20} height={20} aria-hidden="true" /> : <IconEye width={20} height={20} aria-hidden="true" />}
+          </button>
+        </div>
+      ) : (
+        <input id={id} type={inputTipo} className="input" aria-invalid={!!error} aria-describedby={`${id}-a`} {...props} />
+      )}
       {(error || ayuda) && <div id={`${id}-a`} className="ayuda" style={error ? { color: 'var(--danger)' } : undefined}>{error ?? ayuda}</div>}
     </div>
   );

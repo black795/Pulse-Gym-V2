@@ -96,3 +96,18 @@ class EjercicioDetalleOut(EjercicioUsadoOut):
 
 class AlertasOut(BaseModel):
     alertas: list[AlertaOut]
+
+
+class ReporteSemanalOut(BaseModel):
+    """Resumen enviado por correo para la semana en curso (lunes a domingo)."""
+    mensaje: str
+    enviado_a: str
+    desde: date
+    hasta: date
+    sesiones_semana: int
+    meta_semanal: int | None
+    racha_actual: int
+    series_totales: int
+    volumen_kg: float
+    minutos_totales: int
+    records: int

@@ -1,6 +1,6 @@
 import { api, subirArchivo } from './http';
 import type {
-  Alerta, Confirmacion, Constancia, ConsentimientoEstado, DiaSemana, EjercicioDetalle, EjercicioUsado, HistorialSesiones, SesionPasadaEnvio, EjercicioFicha, EjercicioResumen, EstadoMaquina, Foto, GrupoMuscular, GymDetalle, GymMaquina, GymResumen,
+  Alerta, Confirmacion, Constancia, ConsentimientoEstado, DiaSemana, EjercicioDetalle, EjercicioUsado, HistorialSesiones, ReporteSemanalRespuesta, SesionPasadaEnvio, EjercicioFicha, EjercicioResumen, EstadoMaquina, Foto, GrupoMuscular, GymDetalle, GymMaquina, GymResumen,
   DietaEstado, GymsRespuesta, Horario, HorarioItemEnvio, Hoy, Lesion, LugarEnvio, LesionesRespuesta, MaquinaCatalogo, Medicion, MotivoReemplazo, OpcionesReemplazo, Perfil,
   PerfilEnvio, PlanEstado, PreferenciasDieta, Reconocimiento, Sesion, SesionVivo, TextoConsentimiento, Usuario, Zona,
 } from './tipos';
@@ -125,6 +125,7 @@ export const progresoApi = {
   ejercicios: () => api<{ ejercicios: EjercicioUsado[] }>(`/progreso/ejercicios?fecha=${fechaLocal()}`),
   ejercicio: (id: number) => api<EjercicioDetalle>(`/progreso/ejercicios/${id}?fecha=${fechaLocal()}`),
   alertas: () => api<{ alertas: Alerta[] }>(`/progreso/alertas?fecha=${fechaLocal()}`),
+  enviarReporteSemanal: () => api<ReporteSemanalRespuesta>(`/progreso/reporte-semanal?fecha=${fechaLocal()}`, { method: 'POST', limiteMs: 20_000 }),
 };
 
 // N5: horario de cada día (gym, cardio, comidas). Guardar un día lo reemplaza; `copiar_a` lo repite en otros días.

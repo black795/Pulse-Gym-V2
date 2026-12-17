@@ -11,10 +11,13 @@ log = logging.getLogger("pulse.correo")
 BUZON_DE_PRUEBA: list[dict] = []
 
 
-def enviar(destino: str, asunto: str, texto: str) -> None:
+def enviar(destino: str, asunto: str, texto: str, *, html: str | None = None, lanzar_error: bool = False) -> None:
     cfg = get_settings()
     if cfg.correo_modo != "smtp":
-        BUZON_DE_PRUEBA.append({"para": destino, "asunto": asunto, "texto": texto})
+        entrada = {"para": destino, "asunto": asunto, "texto": texto}
+        if html is not None:
+            entrada["html"] = html
+        BUZON_DE_PRUEBA.append(entrada)
         print(f"\n--- CORREO (modo consola) ---\nPara: {destino}\nAsunto: {asunto}\n\n{texto}\n-----------------------------\n")
         return
 
@@ -23,14 +26,22 @@ def enviar(destino: str, asunto: str, texto: str) -> None:
     msg["To"] = destino
     msg["Subject"] = asunto
     msg.set_content(texto)
+    if html is not None:
+        msg.add_alternative(html, subtype="html")
     try:
         with smtplib.SMTP(cfg.smtp_host, cfg.smtp_puerto, timeout=15) as servidor:
             servidor.starttls()
             if cfg.smtp_usuario:
                 servidor.login(cfg.smtp_usuario, cfg.smtp_password)
             servidor.send_message(msg)
-    except Exception:  # un correo que falla no debe tumbar la petición del usuario
+    except Exception:  # un correo que falla no debe tumbar la petición del usuario salvo que se solicite explícitamente
         log.exception("No se pudo enviar el correo a %s", destino)
+        if lanzar_error:
+            raise
+
+
+def correo_reporte_semanal(destino: str, asunto: str, texto: str, html: str) -> None:
+    enviar(destino, asunto, texto, html=html, lanzar_error=True)
 
 
 def correo_recuperacion(destino: str, nombre: str, enlace: str, minutos: int) -> None:

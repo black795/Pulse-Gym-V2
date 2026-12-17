@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 
 from app.db.base import ahora
 from app.models import SesionEntreno
+from app.services import correo
 from app.services.progreso_service import calcular_rachas
 
 HOY = date(2026, 11, 12)  # jueves
@@ -38,10 +39,10 @@ def test_fechas_futuras_no_inflan_la_racha_actual():
 
 
 # ---------------- Endpoints ----------------
-def sesion(db, usuario_id, fecha, estado="completa", asistencia=True, **extra):
+def sesion(db, usuario_id, fecha, estado="completa", asistencia=True, enfoque="Cuerpo completo A", **extra):
     inicio = datetime.combine(fecha, datetime.min.time()).replace(hour=18)
     s = SesionEntreno(
-        usuario_id=usuario_id, dia_semana="lunes", enfoque="Cuerpo completo A", fecha=fecha, inicio_at=inicio,
+        usuario_id=usuario_id, dia_semana="lunes", enfoque=enfoque, fecha=fecha, inicio_at=inicio,
         fin_at=inicio + timedelta(minutes=50), estado=estado, cuenta_asistencia=asistencia, gym_nombre="Mi gym", **extra,
     )
     db.add(s)
@@ -149,3 +150,54 @@ def test_historial_valida_la_paginacion(client, registrar):
     h = registrar()
     for params in ({"pagina": 0}, {"por_pagina": 0}, {"por_pagina": 51}):
         assert client.get("/api/progreso/historial", params=params, headers=h).status_code == 422
+
+
+# ---------------- Reporte semanal por correo ----------------
+def test_reporte_semanal_envia_correo_con_resumen_de_la_semana(client, registrar, db):
+    correo.BUZON_DE_PRUEBA.clear()
+    h = registrar("ana@x.com", nombre="Ana Pérez")
+    uid = mi_id(client, h)
+    # HOY = jueves 12 nov 2026 → lunes 9 nov al domingo 15 nov
+    sesion(db, uid, date(2026, 11, 9), enfoque="Empuje")
+    sesion(db, uid, date(2026, 11, 12), enfoque="Tirón")
+    sesion(db, uid, date(2026, 11, 1), enfoque="Semana anterior")  # fuera de la semana actual
+
+    r = client.post("/api/progreso/reporte-semanal", params={"fecha": HOY.isoformat()}, headers=h)
+    assert r.status_code == 200
+    cuerpo = r.json()
+    assert cuerpo["enviado_a"] == "ana@x.com"
+    assert cuerpo["desde"] == "2026-11-09" and cuerpo["hasta"] == "2026-11-15"
+    assert cuerpo["sesiones_semana"] == 2 and cuerpo["minutos_totales"] == 100
+    assert len(correo.BUZON_DE_PRUEBA) == 1
+    mail = correo.BUZON_DE_PRUEBA[-1]
+    assert mail["para"] == "ana@x.com"
+    assert "Empuje" in mail["texto"] and "Tirón" in mail["texto"]
+    assert "Semana anterior" not in mail["texto"]
+    assert "html" in mail and "Ana Pérez" in mail["html"]
+
+
+def test_reporte_semanal_sin_sesiones_se_puede_forzar(client, registrar):
+    correo.BUZON_DE_PRUEBA.clear()
+    h = registrar("nuevo@x.com", nombre="Nuevo Usuario")
+    r = client.post("/api/progreso/reporte-semanal", params={"fecha": HOY.isoformat()}, headers=h)
+    assert r.status_code == 200
+    cuerpo = r.json()
+    assert cuerpo["sesiones_semana"] == 0 and cuerpo["minutos_totales"] == 0
+    assert len(correo.BUZON_DE_PRUEBA) == 1
+    assert "Aún no registraste sesiones esta semana" in correo.BUZON_DE_PRUEBA[-1]["texto"]
+
+
+def test_reporte_semanal_devuelve_502_si_falla_smtp(client, registrar, monkeypatch):
+    h = registrar("fallo@x.com")
+
+    def explotar(*_args, **_kwargs):
+        raise RuntimeError("SMTP caído")
+
+    monkeypatch.setattr(correo, "correo_reporte_semanal", explotar)
+    r = client.post("/api/progreso/reporte-semanal", params={"fecha": HOY.isoformat()}, headers=h)
+    assert r.status_code == 502
+    assert "No pudimos enviar el reporte" in r.json()["detail"]
+
+
+def test_reporte_semanal_requiere_sesion(client):
+    assert client.post("/api/progreso/reporte-semanal").status_code == 401

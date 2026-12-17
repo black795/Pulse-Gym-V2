@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { IconChevronRight, IconFlame, IconMapPin, IconPause, IconPlus, IconRefresh, IconTrophy } from '../components/Icons';
+import { IconChevronRight, IconFlame, IconMapPin, IconPause, IconPlus, IconRefresh, IconSend, IconTrophy } from '../components/Icons';
 import { kg, LineaPeso } from '../components/PesoSugerido';
 import { Aviso, Insignia } from '../components/UI';
 import { progresoApi } from '../lib/endpoints';
@@ -38,6 +38,8 @@ export default function Progreso() {
   const [filtro, setFiltro] = useState<Filtro | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cargandoMas, setCargandoMas] = useState(false);
+  const [enviandoReporte, setEnviandoReporte] = useState(false);
+  const [avisoReporte, setAvisoReporte] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
 
   useEffect(() => {
     Promise.all([progresoApi.constancia(), progresoApi.alertas(), progresoApi.ejercicios(), progresoApi.historial()])
@@ -55,6 +57,19 @@ export default function Progreso() {
     finally { setCargandoMas(false); }
   }
 
+  async function enviarReporte() {
+    setAvisoReporte(null);
+    setEnviandoReporte(true);
+    try {
+      const r = await progresoApi.enviarReporteSemanal();
+      setAvisoReporte({ tipo: 'ok', texto: r.mensaje });
+    } catch (e) {
+      setAvisoReporte({ tipo: 'error', texto: e instanceof Error ? e.message : 'No se pudo enviar el reporte semanal.' });
+    } finally {
+      setEnviandoReporte(false);
+    }
+  }
+
   // Por defecto, Máquinas (si usaste alguna); si no, todos.
   const efectivo: Filtro = filtro ?? (ejercicios?.some(e => e.ejercicio.categoria_equipo === 'maquina') ? 'maquina' : 'todos');
   const visibles = (ejercicios ?? []).filter(e => efectivo === 'todos' || e.ejercicio.categoria_equipo === efectivo);
@@ -64,8 +79,20 @@ export default function Progreso() {
     <div className="pantalla stack" style={{ gap: 16 }}>
       <header className="fila" style={{ justifyContent: 'space-between', paddingTop: 8, flexWrap: 'wrap', gap: 8 }}>
         <h1 style={{ fontSize: 24 }}>Mi progreso</h1>
-        <Link to="/registrar-pasado" className="btn btn-claro btn-auto"><IconPlus width={18} height={18} /> Registrar entrenamiento pasado</Link>
+        <div className="fila" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-neon btn-auto"
+            disabled={enviandoReporte}
+            onClick={() => void enviarReporte()}
+          >
+            <IconSend width={18} height={18} aria-hidden="true" />
+            {enviandoReporte ? 'Enviando reporte…' : 'Enviar reporte semanal'}
+          </button>
+          <Link to="/registrar-pasado" className="btn btn-claro btn-auto"><IconPlus width={18} height={18} /> Registrar entrenamiento pasado</Link>
+        </div>
       </header>
+      {avisoReporte && <Aviso tipo={avisoReporte.tipo}>{avisoReporte.texto}</Aviso>}
       {error && <Aviso>{error}</Aviso>}
       {!constancia && !error && <p className="muted pulse-latido" style={{ textAlign: 'center', padding: 20 }}>Cargando tu progreso…</p>}
 

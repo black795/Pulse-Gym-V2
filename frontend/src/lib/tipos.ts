@@ -172,6 +172,11 @@ export interface EjercicioUsado {
   peso_inicial_kg: number; peso_actual_kg: number; mejor: Marca; sugerencia: PesoSugerido | null;
 }
 export interface Alerta { tipo: 'retorno' | 'estancamiento'; titulo: string; texto: string; ejercicio_id: number | null }
+export interface ReporteSemanalRespuesta {
+  mensaje: string; enviado_a: string; desde: string; hasta: string;
+  sesiones_semana: number; meta_semanal: number | null; racha_actual: number;
+  series_totales: number; volumen_kg: number; minutos_totales: number; records: number;
+}
 export interface VezEjercicio {
   sesion_id: number; fecha: string; gym_nombre: string | null; peso_max_kg: number; reps_con_peso_max: number;
   volumen_kg: number; record: boolean; series: { numero: number; peso_kg: number; repeticiones: number; es_record: boolean }[];
