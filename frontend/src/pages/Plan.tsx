@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import { BloqueCardio } from '../components/BloqueCardio';
 import { IconCalendar, IconChevronDown, IconClock, IconFlame, IconMapPin, IconRefresh, IconShield, IconZap } from '../components/Icons';
 import { LineaPeso } from '../components/PesoSugerido';
-import { Aviso, Insignia } from '../components/UI';
+import { Aviso, Insignia, ListaAvisos } from '../components/UI';
 import { dietaApi, gymsApi, planApi } from '../lib/endpoints';
 import { ApiError } from '../lib/http';
 import type { Cardio, DiaSemana, DietaEstado, GymResumen, LugarEnvio, Plan, PlanEstado, RutinaDia } from '../lib/tipos';
@@ -169,7 +169,7 @@ export default function Plan() {
             </details>
           </section>
 
-          {plan.avisos.map(a => <Aviso key={a} tipo="info">{a}</Aviso>)}
+          <ListaAvisos key={plan.version} avisos={plan.avisos} />
 
           <TarjetaDieta dieta={dieta} armando={armandoDieta} />
 

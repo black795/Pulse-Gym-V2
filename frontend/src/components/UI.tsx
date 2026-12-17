@@ -1,6 +1,6 @@
-import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { IconArrowLeft, IconPulse } from './Icons';
+import { IconArrowLeft, IconChevronDown, IconPulse } from './Icons';
 
 export function Campo({ etiqueta, ayuda, error, ...props }: { etiqueta: string; ayuda?: string; error?: string | null } & InputHTMLAttributes<HTMLInputElement>) {
   const id = useId();
@@ -15,6 +15,34 @@ export function Campo({ etiqueta, ayuda, error, ...props }: { etiqueta: string; 
 
 export function Aviso({ tipo = 'error', children }: { tipo?: 'error' | 'ok' | 'info'; children: ReactNode }) {
   return <div className={`aviso aviso-${tipo}`} role={tipo === 'error' ? 'alert' : 'status'}>{children}</div>;
+}
+
+/** Agrupa varios avisos mostrando solo el primero con opción de desplegar el resto. */
+export function ListaAvisos({ avisos, tipo = 'info' }: { avisos: string[]; tipo?: 'error' | 'ok' | 'info' }) {
+  const [abierto, setAbierto] = useState(false);
+  if (!avisos.length) return null;
+  if (avisos.length === 1) return <Aviso tipo={tipo}>{avisos[0]}</Aviso>;
+
+  const restantes = avisos.length - 1;
+  const visibles = abierto ? avisos : avisos.slice(0, 1);
+  return (
+    <div className={`aviso aviso-${tipo} aviso-grupo`} role={tipo === 'error' ? 'alert' : 'status'}>
+      <ul className="aviso-lista">
+        {visibles.map((texto, i) => (
+          <li key={`${i}-${texto}`}>{texto}</li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="aviso-toggle"
+        aria-expanded={abierto}
+        onClick={() => setAbierto(v => !v)}
+      >
+        <span>{abierto ? 'Ver menos' : `Ver más (${restantes} ${restantes === 1 ? 'aviso más' : 'avisos más'})`}</span>
+        <IconChevronDown width={16} height={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 export function Logo({ tamano = 44 }: { tamano?: number }) {

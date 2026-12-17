@@ -132,6 +132,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .aviso-error { background: var(--danger-tint); color: var(--danger); }
 .aviso-ok { background: var(--success-tint); color: var(--success); }
 .aviso-info { background: var(--warning-tint); color: var(--warning); }
+.aviso-grupo { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; }
+.aviso-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.aviso-lista li + li { padding-top: 8px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+.aviso-toggle {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  min-height: 36px; padding: 4px 0; background: transparent; border: 0;
+  color: inherit; font: 700 13px var(--font-inter); cursor: pointer; opacity: .92;
+}
+.aviso-toggle:hover { opacity: 1; text-decoration: underline; }
+.aviso-toggle svg { flex-shrink: 0; transition: transform .15s ease; }
+.aviso-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
 .aviso-servidor {
   position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 1000;
   width: min(92vw, 480px); box-shadow: 0 6px 24px rgb(0 0 0 / 0.35); text-align: center;
