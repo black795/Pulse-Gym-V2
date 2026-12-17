@@ -59,4 +59,5 @@ def alternativas(
     return svc.alternativas(
         db, svc.obtener_ejercicio(db, ejercicio_id),
         zonas=lesion_service.zonas_por_estado(usuario), maquinas_disponibles=disponibles, limite=limite,
+        dolor_carga=lesion_service.zonas_dolor_carga(usuario),
     )

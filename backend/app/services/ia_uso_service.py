@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.base import ahora
-from app.models import LlamadaIA, Rutina, Usuario
+from app.models import Dieta, LlamadaIA, Rutina, Usuario
 from app.services import correo
 from app.services.errores import ErrorNegocio
 
 log = logging.getLogger("pulse.ia")
 
-TIPOS = ("foto", "plan", "adaptacion", "busqueda_web")
+TIPOS = ("foto", "plan", "adaptacion", "busqueda_web", "dieta")
 MENSAJES_LIMITE = {
     "foto": "Llegaste al límite de {n} fotos reconocidas con IA por hoy. Puedes elegir la máquina a mano del catálogo.",
     "busqueda_web": "Llegaste al límite de {n} búsquedas en internet por hoy. Puedes elegir la máquina a mano del catálogo.",
@@ -35,6 +35,7 @@ def limite(tipo: str) -> int:
     return {
         "foto": cfg.ia_limite_fotos_dia, "plan": cfg.ia_limite_planes_dia,
         "adaptacion": cfg.ia_limite_adaptaciones_dia, "busqueda_web": cfg.ia_limite_busquedas_web_dia,
+        "dieta": cfg.ia_limite_dietas_dia,
     }[tipo]
 
 
@@ -44,6 +45,10 @@ def usadas_hoy(db: Session, usuario_id: int, tipo: str) -> int:
         # Un plan puede necesitar hasta 3 llamadas (PG-26: 2 reintentos); se cuenta cada plan armado con IA.
         return db.scalar(select(func.count()).select_from(Rutina).where(
             Rutina.usuario_id == usuario_id, Rutina.creada_at >= desde, Rutina.ia_intentos > 0,
+        )) or 0
+    if tipo == "dieta":  # N4: igual que el plan, se cuenta cada dieta armada con IA (hasta 2 llamadas cada una)
+        return db.scalar(select(func.count()).select_from(Dieta).where(
+            Dieta.usuario_id == usuario_id, Dieta.creada_at >= desde, Dieta.ia_intentos > 0,
         )) or 0
     return db.scalar(select(func.count()).select_from(LlamadaIA).where(
         LlamadaIA.usuario_id == usuario_id, LlamadaIA.tipo == tipo, LlamadaIA.created_at >= desde,

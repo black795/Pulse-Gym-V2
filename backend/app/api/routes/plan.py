@@ -22,7 +22,7 @@ def ver_plan(db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_a
 def generar_plan(datos: GenerarPlanIn, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     """Arma el plan (o lo regenera: máximo 3 veces al día, `codigo: limite_regeneraciones`). Tarda menos de 20 s:
     si la IA no responde a tiempo o su plan no pasa la validación, se usa la versión de solo reglas."""
-    rutina = plan_service.generar(db, usuario, datos.dias, "regenerar")
+    rutina = plan_service.generar(db, usuario, datos.dias, "regenerar", datos.lugar)
     return plan_service.estado(db, usuario, rutina)
 
 

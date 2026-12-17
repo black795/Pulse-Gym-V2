@@ -1,5 +1,6 @@
 """Consultas del catálogo y búsqueda de alternativas (PG-15, PG-16, PG-17)."""
 from collections import Counter
+from collections.abc import Collection
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -116,20 +117,33 @@ def obtener_ejercicio(db: Session, ejercicio_id: int) -> Ejercicio:
 
 
 def disponible(e: Ejercicio, codigos_maquinas: set[str] | None) -> bool:
-    """¿Se puede hacer este ejercicio con lo que hay? Sin equipo: siempre. Con equipo: debe haber una máquina
-    activa (y, si se indica, que esté entre las disponibles del gym)."""
+    """¿Se puede hacer este ejercicio con lo que hay? Sin equipo: siempre. Con equipo: hace falta TODO su equipo
+    (el curl en banco predicador necesita el banco Y la barra Z; el press de banca, la barra Y el banco), cada pieza
+    activa en el catálogo y, si se indica, entre las disponibles del gym. Las variantes con otro equipo son otros
+    ejercicios del catálogo."""
     if e.categoria_equipo == "sin_equipo":
         return True
-    activas = [x.maquina for x in e.maquinas if x.maquina.activa]
-    if codigos_maquinas is None:
-        return bool(activas)
-    return any(m.codigo in codigos_maquinas for m in activas)
+    maquinas = [x.maquina for x in e.maquinas]
+    if not maquinas or not all(m.activa for m in maquinas):
+        return False
+    return codigos_maquinas is None or all(m.codigo in codigos_maquinas for m in maquinas)
 
 
-def revisar_lesiones(e: Ejercicio, zonas: dict[str, str]) -> tuple[bool, bool, str | None]:
+def faltantes(e: Ejercicio, codigos_maquinas: set[str]) -> list[str]:
+    """Nombres del equipo que falta para hacer el ejercicio (vacío si se puede hacer)."""
+    if e.categoria_equipo == "sin_equipo":
+        return []
+    return [x.maquina.nombre for x in e.maquinas if not x.maquina.activa or x.maquina.codigo not in codigos_maquinas]
+
+
+def revisar_lesiones(
+    e: Ejercicio, zonas: dict[str, str], dolor_carga: Collection[str] = (),
+) -> tuple[bool, bool, str | None]:
     """PG-20, regla dura: (permitido, con_precaucion, zona_que_lo_impide).
     - "evitar" en una zona con lesión activa o en reintroducción → nunca.
-    - "precaución" → solo si la lesión de esa zona está en reintroducción (y sale marcado); si está activa, nunca."""
+    - "precaución" → solo si la lesión de esa zona está en reintroducción (y sale marcado); si está activa, nunca.
+    - `dolor_carga`: zonas cuya lesión "duele con carga". Ahí, aunque esté en reintroducción, lo de precaución solo
+      se permite sin equipo (con el peso del cuerpo): nada de mancuernas, barras ni máquinas sobre esa zona."""
     precaucion = False
     for c in e.contraindicaciones:
         estado = zonas.get(c.zona.codigo)
@@ -137,13 +151,15 @@ def revisar_lesiones(e: Ejercicio, zonas: dict[str, str]) -> tuple[bool, bool, s
             continue
         if c.nivel == "evitar" or estado == "activa":
             return False, False, c.zona.codigo
+        if c.zona.codigo in dolor_carga and e.categoria_equipo != "sin_equipo":
+            return False, False, c.zona.codigo
         precaucion = True
     return True, precaucion, None
 
 
 def alternativas(
     db: Session, ejercicio: Ejercicio, *, zonas: dict[str, str] | None = None,
-    maquinas_disponibles: set[str] | None = None, limite: int = 12,
+    maquinas_disponibles: set[str] | None = None, limite: int = 12, dolor_carga: Collection[str] = (),
 ) -> list[AlternativaOut]:
     """PG-17. Orden de búsqueda: 1) otra máquina del mismo músculo principal, 2) peso libre, 3) sin equipo.
     Todo reemplazo respeta las lesiones con la misma regla del plan (revisar_lesiones): lo que no está permitido
@@ -160,7 +176,7 @@ def alternativas(
         for c in candidatos:
             if c.id == ejercicio.id or c.categoria_equipo != categoria or not disponible(c, maquinas_disponibles):
                 continue
-            permitido, precaucion, _ = revisar_lesiones(c, zonas)
+            permitido, precaucion, _ = revisar_lesiones(c, zonas, dolor_carga)
             if not permitido:
                 continue
             grupo_nivel.append((c, precaucion))

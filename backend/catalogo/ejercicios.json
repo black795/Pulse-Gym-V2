@@ -245,6 +245,10 @@
       {
         "zona": "muneca",
         "nivel": "precaucion"
+      },
+      {
+        "zona": "hombro",
+        "nivel": "precaucion"
       }
     ],
     "instrucciones": "Igual que la flexión normal pero con las rodillas en el piso. Mantén la línea desde las rodillas hasta la cabeza.",
@@ -265,6 +269,10 @@
     "contraindicaciones": [
       {
         "zona": "muneca",
+        "nivel": "precaucion"
+      },
+      {
+        "zona": "hombro",
         "nivel": "precaucion"
       }
     ],
@@ -686,7 +694,12 @@
     "maquinas": [
       "POLEA_DOBLE"
     ],
-    "contraindicaciones": [],
+    "contraindicaciones": [
+      {
+        "zona": "hombro",
+        "nivel": "precaucion"
+      }
+    ],
     "instrucciones": "Con la polea a la altura del rostro y una cuerda, jala hacia la cara abriendo los codos. Aprieta los omóplatos.",
     "contraindicaciones_revisadas": false
   },
@@ -1303,6 +1316,10 @@
       {
         "zona": "tobillo",
         "nivel": "precaucion"
+      },
+      {
+        "zona": "espalda_baja",
+        "nivel": "precaucion"
       }
     ],
     "instrucciones": "Sostén la pesa contra el pecho, baja entre las rodillas con la espalda recta y sube empujando con los talones.",
@@ -1333,6 +1350,10 @@
       },
       {
         "zona": "tobillo",
+        "nivel": "precaucion"
+      },
+      {
+        "zona": "espalda_baja",
         "nivel": "precaucion"
       }
     ],
@@ -1415,6 +1436,10 @@
       },
       {
         "zona": "tobillo",
+        "nivel": "precaucion"
+      },
+      {
+        "zona": "espalda_baja",
         "nivel": "precaucion"
       }
     ],

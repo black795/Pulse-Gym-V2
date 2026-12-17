@@ -92,13 +92,15 @@ def a_json_dia(d: reglas.DiaPlan) -> dict:
 
 def perfil_fisico(ctx: reglas.Contexto) -> progresion.PerfilFisico:
     p = ctx.perfil
-    return progresion.PerfilFisico(nivel=ctx.nivel, sexo=p.get("sexo"), edad=p.get("edad"), peso_kg=p.get("peso_kg"))
+    return progresion.PerfilFisico(nivel=ctx.nivel, sexo=p.get("sexo"), edad=p.get("edad"), peso_kg=p.get("peso_kg"),
+                                   grasa_pct=p.get("grasa_pct"), altura_cm=p.get("altura_cm"))
 
 
 def peso_reglas(ctx: reglas.Contexto, codigo: str) -> float:
-    """Sprint 5: el peso inicial de reglas de un ejercicio permitido (la referencia con que se acota el de la IA)."""
+    """Sprint 5: el peso inicial de reglas de un ejercicio permitido (la referencia con que se acota el de la IA).
+    Con mancuernas, el de cada una."""
     info = ctx.permitidos[codigo]
-    datos = progresion.EjercicioDatos(info.categoria, info.multiarticular, info.grupo, info.precaucion)
+    datos = progresion.EjercicioDatos(info.categoria, info.multiarticular, info.grupo, info.precaucion, info.por_mancuerna)
     return progresion.peso_inicial_reglas(datos, perfil_fisico(ctx))
 
 
@@ -158,6 +160,8 @@ def prompt_dia(ctx: reglas.Contexto, pedido: Pedido) -> str:
     base = ", ".join(e.codigo for e in pedido.base.ejercicios) if pedido.base else ""
     obligatorios = f"- Incluye al menos un ejercicio de cada grupo: {', '.join(pedido.obligatorios)}.\n" if pedido.obligatorios else ""
     lesion = ", diciendo cómo cuidaste su lesión si afecta este día" if ctx.zonas else ""
+    tope = (f" Sus mancuernas llegan a {progresion.kg(ctx.mancuernas_max_kg)}: nunca propongas más."
+            if ctx.mancuernas_max_kg else "")
     return (
         f"Eres un entrenador personal. Elige y ordena los ejercicios del {reglas.NOMBRES_DIAS[pedido.dia].lower()} "
         f"(«{enfoque}») para esta persona y explícalos.\n\n"
@@ -174,7 +178,8 @@ def prompt_dia(ctx: reglas.Contexto, pedido: Pedido) -> str:
         f'- "explicacion": máximo 2 frases sobre el día{lesion}.\n'
         '- "motivo": UNA frase de máximo 12 palabras por ejercicio.\n'
         '- "peso_kg": peso inicial PRUDENTE en kg si esta persona lo hiciera por primera vez (en mancuernas, el de '
-        'cada una; 0 si es sin equipo). Usa su perfil y los pesos que ya usa como referencia.'
+        'cada una; 0 si es sin equipo). Usa su perfil y los pesos que ya usa como referencia: mejor quedarse corto, '
+        f'la primera serie es de prueba.{tope}'
         + _rechazo(pedido.errores_previos)
     )
 

@@ -132,6 +132,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .aviso-error { background: var(--danger-tint); color: var(--danger); }
 .aviso-ok { background: var(--success-tint); color: var(--success); }
 .aviso-info { background: var(--warning-tint); color: var(--warning); }
+.aviso-servidor {
+  position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 1000;
+  width: min(92vw, 480px); box-shadow: 0 6px 24px rgb(0 0 0 / 0.35); text-align: center;
+}
 
 .login .input:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
 .login .login-recuperar { text-decoration: underline; text-underline-offset: 3px; }
@@ -482,3 +486,13 @@ summary.control-detalles:focus-visible { outline: 2px solid var(--primary); outl
 .grafico-dato { font-size: 13.5px; min-height: 20px; }
 .tabla-series-fila.pasada { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) 46px; }
 .tabla-series-fila.omitida { opacity: .5; }
+
+/* N5: "Tu día" en Hoy y su editor */
+.linea-dia { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.linea-dia-item { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 8px 10px; border-radius: 12px; border-left: 3px solid var(--control-border); }
+.linea-dia-item[aria-current='time'] { border-left-color: var(--primary); background: var(--primary-tint); }
+.linea-dia-hora { font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.linea-dia-item[aria-current='time'] .linea-dia-hora { color: var(--primary-dark); }
+.fila-horario { display: grid; grid-template-columns: 112px 1fr auto; gap: 8px; align-items: center; }
+.fila-horario-tipo { font-weight: 700; font-size: 14px; padding-left: 4px; }
+select.input { appearance: auto; }

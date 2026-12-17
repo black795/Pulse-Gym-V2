@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Aviso, Insignia } from '../components/UI';
+import { BloqueCardio } from '../components/BloqueCardio';
+import { TuDia } from '../features/nutricion/TuDia';
 import { IconActivity, IconCamera, IconDumbbell, IconFlame, IconLock, IconMapPin, IconPlay, IconRefresh, IconZap } from '../components/Icons';
 import { useAuth } from '../features/auth/AuthContext';
 import { LineaPeso } from '../components/PesoSugerido';
@@ -240,9 +242,16 @@ export default function Inicio() {
                 </div>
               </article>
             ))}
+            {sesion.cardio && <BloqueCardio cardio={sesion.cardio} />}
             {sesion.omitidos.map(o => <Aviso key={o.nombre} tipo="info"><b>{o.nombre}:</b> {o.motivo}</Aviso>)}
           </div>
         </>
+      )}
+
+      {/* N5 + N4: horario del día (gym, trote, comidas) con los platos de la dieta sugerida */}
+      {hoy && !eligiendo && (
+        <TuDia dia={hoy.dia} diaNombre={hoy.dia_nombre} esDiaEntreno={hoy.es_dia_de_entreno}
+          sesion={sesion && sesion.dia === hoy.dia ? { enfoque: sesion.enfoque, minutos: sesion.minutos_estimados } : null} />
       )}
 
       {/* PG-38: racha y asistencia; PG-39: registrar lo que no se anotó */}

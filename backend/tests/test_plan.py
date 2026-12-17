@@ -300,7 +300,7 @@ def test_respuesta_sin_el_formato_fijo_se_rechaza_y_se_pide_de_nuevo(client, usu
     plan = generar(client, usuario_listo(), ["lunes", "jueves"])["plan"]
     assert plan["origen"] == "ia" and plan["modelo"] == "modelo-prueba"
     lunes = _del_dia(_llamadas(db), "lunes")
-    assert [x.resultado for x in lunes] == ["rechazada", "ok"] and lunes[0].detalle == "lunes: RESPUESTA_INVALIDA"
+    assert [x.resultado for x in lunes] == ["rechazada", "ok"] and lunes[0].detalle == "lunes: RESPUESTA_INVALIDA[FORMATO]"
 
 
 def test_un_ejercicio_contraindicado_se_rechaza_con_su_motivo_y_la_ia_recibe_el_error(client, usuario_listo, ia_plan, db):
@@ -320,7 +320,7 @@ def test_un_ejercicio_contraindicado_se_rechaza_con_su_motivo_y_la_ia_recibe_el_
     plan = generar(client, h, ["lunes", "jueves"])["plan"]
     assert "EXT_CUADRICEPS" not in codigos_plan(plan) and plan["origen"] == "ia"
     rechazo = _del_dia(_llamadas(db), "jueves")[0]
-    assert rechazo.resultado == "rechazada" and rechazo.detalle == "jueves: RESPUESTA_INVALIDA"
+    assert rechazo.resultado == "rechazada" and rechazo.detalle == "jueves: RESPUESTA_INVALIDA[CONTRAINDICADO,FALTA_GRUPO]"
     assert vistos[0] == [] and any("EXT_CUADRICEPS" in e for e in vistos[1])
 
 
@@ -421,7 +421,7 @@ def test_rechazo_de_plan_no_persiste_texto_externo_y_mantiene_reintentos(client,
     llamadas = _del_dia(_llamadas(db), "lunes")
     assert plan["origen"] == "ia"
     assert [x.resultado for x in llamadas] == ["rechazada", "ok"]
-    assert llamadas[0].detalle == "lunes: RESPUESTA_INVALIDA"
+    assert llamadas[0].detalle == "lunes: RESPUESTA_INVALIDA[FALTA_GRUPO,FUERA_DE_LISTA]"
     assert marcador not in llamadas[0].detalle
     assert vistos[0] == [] and any(marcador in error for error in vistos[1])
 
@@ -539,14 +539,14 @@ def test_alerta_al_equipo_si_el_costo_del_dia_supera_el_tope(client, usuario_lis
 
 
 @pytest.mark.parametrize(
-    ("respuesta_inicial", "motivo"),
+    ("respuesta_inicial", "motivo", "categoria"),
     [
-        pytest.param({"explicacion": "   "}, "explicación general vacía", id="general-vacia"),
-        pytest.param({}, "formato JSON inválido (explicacion)", id="general-incompleta"),
+        pytest.param({"explicacion": "   "}, "explicación general vacía", "SIN_EXPLICACION", id="general-vacia"),
+        pytest.param({}, "formato JSON inválido (explicacion)", "FORMATO", id="general-incompleta"),
     ],
 )
 def test_reintento_general_conserva_motivo_y_orden_de_registros(
-    client, usuario_listo, ia_plan, db, respuesta_inicial, motivo,
+    client, usuario_listo, ia_plan, db, respuesta_inicial, motivo, categoria,
 ):
     motivos_recibidos = []
 
@@ -563,7 +563,7 @@ def test_reintento_general_conserva_motivo_y_orden_de_registros(
     assert plan["origen"] == "ia"
     assert motivos_recibidos == [[], [motivo]]
     assert [(x.resultado, x.detalle) for x in _llamadas(db)] == [
-        ("rechazada", "general: RESPUESTA_INVALIDA"), ("ok", "lunes"),
+        ("rechazada", f"general: RESPUESTA_INVALIDA[{categoria}]"), ("ok", "lunes"),
         ("ok", "jueves"), ("ok", "general"),
     ]
 

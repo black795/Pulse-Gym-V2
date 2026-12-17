@@ -1,6 +1,6 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
 import Avatar from '../components/Avatar';
-import { IconBandage, IconCalendar, IconDumbbell, IconHome, IconLogOut, IconSearch, IconTrendingUp, IconUser } from '../components/Icons';
+import { IconBandage, IconCalendar, IconDumbbell, IconFlame, IconHome, IconLogOut, IconSearch, IconTrendingUp, IconUser } from '../components/Icons';
 import { Logo } from '../components/UI';
 import { useAuth } from '../features/auth/AuthContext';
 
@@ -43,6 +43,7 @@ function Sidebar() {
         ))}
         <span className="sidebar-titulo">Explorar</span>
         <NavLink to="/ejercicios"><IconSearch width={20} height={20} />Catálogo de ejercicios</NavLink>
+        <NavLink to="/dieta"><IconFlame width={20} height={20} />Dieta sugerida</NavLink>
       </nav>
       {usuario && (
         <div className="sidebar-usuario">

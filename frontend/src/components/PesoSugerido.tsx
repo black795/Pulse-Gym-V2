@@ -32,7 +32,9 @@ export function LineaPeso({ s, compacta = false }: { s: PesoSugerido | null | un
   return (
     <span className={`linea-peso ${CLASE[s.tipo]}`} title={compacta ? undefined : s.texto}>
       <Icono width={14} height={14} className="icono-en-texto" aria-hidden="true" />{' '}
-      {s.peso_kg > 0 ? <>Peso sugerido: <b>{kg(s.peso_kg)}</b></> : <>Meta: <b>{s.reps} reps</b></>}
+      {s.peso_kg > 0
+        ? <>Peso sugerido: <b>{kg(s.peso_kg)}</b>{s.unidad === 'por_mancuerna' && ' por mancuerna'}</>
+        : <>Meta: <b>{s.reps} reps</b></>}
       {!compacta && ` · ${detalle}`}
     </span>
   );

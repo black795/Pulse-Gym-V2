@@ -2,7 +2,7 @@
 from sqlalchemy.orm import Session
 
 from app.db.base import ahora
-from app.models import Lesion, Medicion, Usuario
+from app.models import Dieta, Lesion, Medicion, PreferenciasDieta, Usuario
 from app.schemas.perfil import SeccionConsentimiento, TextoConsentimientoOut
 from app.services.errores import ErrorNegocio
 
@@ -53,6 +53,9 @@ def exigir_consentimiento(usuario: Usuario) -> None:
 def borrar_datos_sensibles(db: Session, usuario: Usuario) -> None:
     db.query(Medicion).filter(Medicion.usuario_id == usuario.id).delete()
     db.query(Lesion).filter(Lesion.usuario_id == usuario.id).delete()
+    # N4: alergias, condición médica y la dieta calculada con el peso también son datos de salud.
+    db.query(Dieta).filter(Dieta.usuario_id == usuario.id).delete()
+    db.query(PreferenciasDieta).filter(PreferenciasDieta.usuario_id == usuario.id).delete()
     usuario.altura_cm = None
     usuario.plan_requiere_regenerar = True  # el plan ya no puede basarse en lesiones ni medidas borradas
     db.expire(usuario, ["mediciones", "lesiones"])

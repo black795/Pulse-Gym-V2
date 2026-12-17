@@ -18,9 +18,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.base import ahora
-from app.models import Ejercicio, GrupoMuscular, Rutina, RutinaDia, RutinaEjercicio, Usuario, ZonaLesion
+from app.models import Ejercicio, GrupoMuscular, Gym, Rutina, RutinaDia, RutinaEjercicio, Usuario, ZonaLesion
 from app.models.plan import DIAS_SEMANA
-from app.schemas.plan import EjercicioBreveOut, LesionEscudoOut, PlanEstadoOut, PlanOut, RutinaDiaOut, RutinaEjercicioOut
+from app.schemas.plan import (
+    CardioOpcionOut, CardioOut, EjercicioBreveOut, LesionEscudoOut, LugarIn, LugarOut, MaquinaFueraOut, PlanEstadoOut,
+    PlanOut, RutinaDiaOut, RutinaEjercicioOut,
+)
 from app.services import catalogo_service, gym_service, ia_cliente, ia_uso_service, lesion_service, pesos_service, plan_ia
 from app.services import plan_reglas as reglas
 from app.services import progresion, usuario_service
@@ -28,6 +31,24 @@ from app.services.errores import ErrorNegocio
 from app.services.ia_cliente import ErrorIA
 
 MIN_SEG_PARA_INTENTO = 2.0  # si queda menos tiempo que esto, no vale la pena otro intento con la IA
+
+# F9: por qué se rechazó una respuesta de la IA, en categorías fijas (nunca se guarda el texto que mandó la IA).
+# Así se puede ver en llamada_ia qué regla falla más: SELECT detalle, count(*) FROM llamada_ia WHERE tipo='plan'
+# AND resultado='rechazada' GROUP BY detalle;
+CATEGORIAS_RECHAZO = (
+    ("formato JSON", "FORMATO"), ("explicación general vacía", "SIN_EXPLICACION"),
+    ("no existe en el catálogo", "FUERA_DE_LISTA"), ("contraindicado", "CONTRAINDICADO"),
+    ("con el equipo", "SIN_EQUIPO"), ("necesita equipo", "SIN_EQUIPO"), ("que no corresponde al día", "GRUPO_EQUIVOCADO"),
+    ("está repetido", "REPETIDO"), ("ejercicios válidos y necesita", "POCOS_EJERCICIOS"),
+    ("debe incluir al menos", "FALTA_GRUPO"), ("son seguidos y repiten", "DIAS_SEGUIDOS"),
+    ("falta trabajar en la semana", "FALTA_GRUPO_SEMANA"), ("los días deben ser", "DIAS_DISTINTOS"),
+)
+
+
+def categoria_rechazo(errores: list[str]) -> str:
+    """["X: está contraindicado…", "el lunes tiene 2…"] → "RESPUESTA_INVALIDA[CONTRAINDICADO,POCOS_EJERCICIOS]"."""
+    cats = sorted({c for e in errores for fragmento, c in CATEGORIAS_RECHAZO if fragmento in e}) or ["OTRO"]
+    return f"RESPUESTA_INVALIDA[{','.join(cats)}]"
 
 
 def activa(db: Session, usuario: Usuario) -> Rutina | None:
@@ -54,15 +75,59 @@ def _firma_perfil(usuario: Usuario) -> dict:
     return {"objetivo": o.objetivo, "nivel": o.nivel, "minutos": o.minutos_por_sesion, "dias_por_semana": o.dias_por_semana}
 
 
-def contexto(db: Session, usuario: Usuario, dias: list[str]) -> tuple[reglas.Contexto, int]:
+@dataclass
+class Lugar:
+    """F4: dónde entrena con este plan. "mis_gyms" = planes de antes de preguntarlo (equipo de todos sus gyms)."""
+    tipo: str  # gym | casa | mis_gyms
+    gym: Gym | None = None
+
+    def a_parametros(self) -> dict | None:
+        if self.tipo == "gym" and self.gym is not None:
+            return {"tipo": "gym", "gym_id": self.gym.id, "nombre": self.gym.nombre}
+        if self.tipo == "casa":
+            return {"tipo": "casa", "gym_id": None, "nombre": NOMBRE_CASA}
+        return None
+
+
+NOMBRE_CASA = "En casa, sin equipo"
+
+
+def resolver_lugar(db: Session, usuario: Usuario, lugar: LugarIn | None, actual: Rutina | None) -> Lugar:
+    """El lugar que eligió ahora; si no lo mandó, el del plan actual; si tampoco hay, el equipo de todos sus gyms."""
+    if lugar is not None:
+        if lugar.tipo == "casa":
+            return Lugar("casa")
+        return Lugar("gym", gym_service.obtener(db, usuario, lugar.gym_id))  # el gym de otra persona: 404
+    guardado = (actual.parametros or {}).get("lugar") if actual is not None else None
+    if guardado and guardado.get("tipo") == "casa":
+        return Lugar("casa")
+    if guardado and guardado.get("tipo") == "gym":
+        gym = db.get(Gym, guardado.get("gym_id"))
+        if gym is not None and gym.usuario_id == usuario.id:
+            return Lugar("gym", gym)
+    return Lugar("mis_gyms")
+
+
+def contexto(db: Session, usuario: Usuario, dias: list[str], lugar: Lugar | None = None) -> tuple[reglas.Contexto, int]:
     """Arma lo que necesitan las reglas y la IA. Devuelve también cuántos ejercicios se excluyeron por lesiones."""
+    lugar = lugar or Lugar("mis_gyms")
     o = usuario.objetivo
     zonas = lesion_service.zonas_por_estado(usuario)
+    dolor = lesion_service.zonas_dolor_carga(usuario)
     nombres_zonas = {z.codigo: z.nombre for z in db.scalars(select(ZonaLesion))}
     gyms = gym_service.listar(db, usuario)
-    # El plan no depende del gym, pero solo usa lo que se puede hacer en ALGUNO de tus gyms (PG-26).
-    # Sin gyms registrados todavía, se puede usar todo el catálogo; la adaptación del día lo resuelve.
-    codigos: set[str] | None = set().union(*(gym_service.codigos_disponibles(g) for g in gyms)) if gyms else None
+    # F4: el plan usa solo lo que hay donde vas a entrenar (PG-26). En casa, solo ejercicios sin equipo.
+    # Planes sin lugar elegido (clientes anteriores): lo que se puede hacer en ALGUNO de tus gyms, o todo el catálogo
+    # si todavía no registraste ninguno.
+    codigos: set[str] | None
+    if lugar.tipo == "gym":
+        codigos, sin_equipo = gym_service.codigos_disponibles(lugar.gym), f"no se puede hacer con el equipo de {lugar.gym.nombre}"
+        tope = pesos_service.tope_mancuernas([lugar.gym])
+    elif lugar.tipo == "casa":
+        codigos, sin_equipo, tope = set(), "necesita equipo y vas a entrenar en casa", None
+    else:
+        codigos = set().union(*(gym_service.codigos_disponibles(g) for g in gyms)) if gyms else None
+        sin_equipo, tope = "no se puede hacer con el equipo de tus gyms", pesos_service.tope_mancuernas(gyms)
 
     permitidos: dict[str, reglas.EjercicioInfo] = {}
     bloqueados: dict[str, str] = {}
@@ -73,10 +138,10 @@ def contexto(db: Session, usuario: Usuario, dias: list[str]) -> tuple[reglas.Con
         if principal is None:
             continue
         if not catalogo_service.disponible(e, codigos):
-            bloqueados[e.codigo] = "no se puede hacer con el equipo de tus gyms"
+            bloqueados[e.codigo] = sin_equipo
             continue
         posibles_por_grupo[principal.codigo] += 1
-        permitido, precaucion, zona = catalogo_service.revisar_lesiones(e, zonas)
+        permitido, precaucion, zona = catalogo_service.revisar_lesiones(e, zonas, dolor)
         if not permitido:
             bloqueados[e.codigo] = f"está contraindicado por la lesión de {nombres_zonas.get(zona, zona).lower()}"
             excluidos += 1
@@ -84,6 +149,7 @@ def contexto(db: Session, usuario: Usuario, dias: list[str]) -> tuple[reglas.Con
         permitidos[e.codigo] = reglas.EjercicioInfo(
             id=e.id, codigo=e.codigo, nombre=e.nombre, grupo=principal.codigo, multiarticular=e.multiarticular,
             dificultad=e.dificultad, categoria=e.categoria_equipo, precaucion=precaucion,
+            por_mancuerna=pesos_service.usa_mancuernas(e),
         )
 
     med = usuario.mediciones
@@ -92,14 +158,19 @@ def contexto(db: Session, usuario: Usuario, dias: list[str]) -> tuple[reglas.Con
         "peso_kg": next((m.peso_kg for m in med if m.peso_kg is not None), None),
         "grasa_pct": next((m.grasa_pct for m in med if m.grasa_pct is not None), None),
         "masa_muscular_kg": next((m.masa_muscular_kg for m in med if m.masa_muscular_kg is not None), None),
+        "altura_cm": usuario.altura_cm,  # solo para estimar pesos con reglas: no se envía a la IA
     }
     ctx = reglas.preparar(reglas.Contexto(
         dias=dias, objetivo=o.objetivo, objetivo_tipo=reglas.OBJETIVO_A_TIPO[o.objetivo], nivel=o.nivel,
         minutos=o.minutos_por_sesion, permitidos=permitidos, bloqueados=bloqueados,
         nombres_grupos={g.codigo: g.nombre for g in db.scalars(select(GrupoMuscular))},
         zonas=zonas, nombres_zonas=nombres_zonas, perfil=perfil, con_equipo=bool(codigos),
-        pesos_conocidos=_pesos_conocidos(db, usuario),
+        pesos_conocidos=_pesos_conocidos(db, usuario), mancuernas_max_kg=tope,
     ))
+    sin_equipo_grupo = {
+        "gym": f"no hay equipo para este grupo en {lugar.gym.nombre if lugar.gym else 'tu gym'}.",
+        "casa": "sin equipo en casa no tenemos ejercicios para este grupo.",
+    }.get(lugar.tipo, "no hay equipo para este grupo en tus gyms.")
     # PG-20: si no queda ningún ejercicio posible para un grupo, se omite y se avisa.
     for d in ctx.dias:
         for g in reglas.PLANTILLAS[ctx.plantilla_por_dia[d]][1]:
@@ -107,7 +178,7 @@ def contexto(db: Session, usuario: Usuario, dias: list[str]) -> tuple[reglas.Con
                 continue
             ctx.grupos_omitidos[g] = (
                 "tus lesiones impiden por ahora todos los ejercicios de este grupo." if posibles_por_grupo[g]
-                else "no hay equipo para este grupo en tus gyms."
+                else sin_equipo_grupo
             )
     return ctx, excluidos
 
@@ -228,7 +299,7 @@ def _con_ia(db: Session, usuario: Usuario, ctx: reglas.Contexto, fin: float) -> 
                 errores.append(str(e))
             ia_uso_service.registrar(
                 db, usuario.id, "plan", modelo=r.modelo, resultado="rechazada" if errores else "ok",
-                detalle=(f"{pedido.clave}: RESPUESTA_INVALIDA" if errores else
+                detalle=(f"{pedido.clave}: {categoria_rechazo(errores)}" if errores else
                          f"{pedido.clave}: " + "; ".join(correcciones) if correcciones else pedido.clave),
                 tokens_entrada=r.tokens_entrada, tokens_salida=r.tokens_salida, duracion_ms=ms,
             )
@@ -245,8 +316,9 @@ def _con_ia(db: Session, usuario: Usuario, ctx: reglas.Contexto, fin: float) -> 
 
     return _combinar_plan_ia(base, dias_ia, general, modelo, rondas)
 
-def generar(db: Session, usuario: Usuario, dias: list[str] | None, motivo: str) -> Rutina:
-    """motivo: primera | regenerar (lo pide el usuario, máx. 3 al día) | lesion (automático, PG-20)."""
+def generar(db: Session, usuario: Usuario, dias: list[str] | None, motivo: str, lugar: LugarIn | None = None) -> Rutina:
+    """motivo: primera | regenerar (lo pide el usuario, máx. 3 al día) | lesion (automático, PG-20).
+    lugar (F4): dónde va a entrenar. Si no se indica, el del plan actual."""
     cfg = get_settings()
     faltan = usuario_service.campos_faltantes(usuario)
     if faltan:
@@ -263,8 +335,10 @@ def generar(db: Session, usuario: Usuario, dias: list[str] | None, motivo: str) 
     if usuario.objetivo.dias_por_semana != len(dias):
         usuario.objetivo.dias_por_semana = len(dias)  # el perfil queda igual a los días elegidos
 
+    donde = resolver_lugar(db, usuario, lugar, actual)
+
     inicio = time.perf_counter()
-    ctx, excluidos = contexto(db, usuario, dias)
+    ctx, excluidos = contexto(db, usuario, dias, donde)
     plan, origen, modelo, intentos, extra = None, "reglas", None, 0, ""
     if ia_uso_service.disponible(db, usuario, "plan"):
         r = _con_ia(db, usuario, ctx, inicio + cfg.plan_tiempo_max_seg)
@@ -276,7 +350,7 @@ def generar(db: Session, usuario: Usuario, dias: list[str] | None, motivo: str) 
                 plan, origen, modelo = revision.plan, r.origen, r.modelo
             else:
                 ia_uso_service.registrar(db, usuario.id, "plan", modelo=r.modelo or "?", resultado="rechazada",
-                                         detalle="semana: RESPUESTA_INVALIDA")
+                                         detalle=f"semana: {categoria_rechazo(revision.errores)}")
         if plan is None:
             extra = "La IA no logró un plan válido a tiempo, así que lo armamos con nuestras reglas de entrenamiento: es igual de seguro."
     else:
@@ -286,7 +360,11 @@ def generar(db: Session, usuario: Usuario, dias: list[str] | None, motivo: str) 
         if not revision.ok:  # no debería pasar: las reglas arman planes válidos. Si pasa, no se muestra nada inválido.
             raise ErrorNegocio("No pudimos armar un plan seguro con tus datos. Avísanos para revisarlo.", 500, "plan_invalido")
         plan = revision.plan
-    plan.avisos = reglas.avisos_generales(ctx) + plan.avisos
+    # F7: menos días calcados y, si las sesiones duran mucho menos que tus minutos, se dice cuánto duran.
+    plan.avisos += reglas.variar_semana(plan, ctx)
+    duracion = reglas.aviso_duracion(plan, ctx)
+    plan.avisos = reglas.avisos_generales(ctx) + plan.avisos + ([duracion] if duracion else [])
+    cardio = reglas.bloque_cardio(ctx)
 
     if actual is not None:
         actual.estado = "archivada"
@@ -296,6 +374,10 @@ def generar(db: Session, usuario: Usuario, dias: list[str] | None, motivo: str) 
         origen=origen, modelo=modelo, ia_intentos=intentos, motivo=motivo, esquema=ctx.esquema,
         objetivo_tipo=ctx.objetivo_tipo, explicacion=plan.explicacion, avisos=plan.avisos,
         parametros={"dias": ctx.dias, "zonas": ctx.zonas, "excluidos": excluidos, **_firma_perfil(usuario),
+                    "dolor_carga": sorted(lesion_service.zonas_dolor_carga(usuario)),
+                    "lugar": donde.a_parametros(),
+                    "cardio": {"minutos": cardio.minutos, "opciones": cardio.opciones} if cardio else None,
+                    "maquinas_fuera": maquinas_fuera(db, usuario, ctx, donde, plan, cardio),
                     "pesos_base": _pesos_iniciales(db, usuario, ctx, plan)},
         duracion_ms=int((time.perf_counter() - inicio) * 1000),
         dias=[
@@ -319,11 +401,73 @@ def generar(db: Session, usuario: Usuario, dias: list[str] | None, motivo: str) 
     return rutina
 
 
-def _sigue_siendo_seguro(rutina: Rutina, zonas: dict[str, str]) -> bool:
+def maquinas_fuera(db: Session, usuario: Usuario, ctx: reglas.Contexto, lugar: Lugar, plan: reglas.PlanPropuesto,
+                   cardio: reglas.BloqueCardio | None) -> list[dict]:
+    """F5: cada máquina o implemento del gym que el plan no usa, con su motivo ("Prensa 45°: fuera por tu lesión de
+    espalda baja"). Solo cuando el plan es para un gym."""
+    if lugar.tipo != "gym" or lugar.gym is None:
+        return []
+    gym = lugar.gym
+    codigos_gym = gym_service.codigos_disponibles(gym)
+    ejercicios = catalogo_service.listar_ejercicios(db)
+    usados_ids = {ctx.permitidos[e.codigo].id for d in plan.dias for e in d.ejercicios}
+    usados_ids |= {ctx.permitidos[c].id for c in (cardio.opciones if cardio else [])}
+    usadas = {x.maquina.codigo for e in ejercicios if e.id in usados_ids for x in e.maquinas}
+    grupos_plan = {g for d in plan.dias for g in d.grupos}
+    zonas, dolor = ctx.zonas, lesion_service.zonas_dolor_carga(usuario)
+
+    def motivo(codigos: set[str]) -> str:
+        suyos = [e for e in ejercicios if any(x.maquina.codigo in codigos for x in e.maquinas)]
+        if not suyos:
+            return "todavía no tenemos ejercicios para ella en el catálogo."
+        posibles = [e for e in suyos if catalogo_service.disponible(e, codigos_gym)]
+        if not posibles:
+            faltan = sorted({n for e in suyos for n in catalogo_service.faltantes(e, codigos_gym)})
+            return f"sus ejercicios necesitan además {reglas.lista([n.lower() for n in faltan[:3]])}, que no marcaste en este gym."
+        permitidos = [e for e in posibles if e.codigo in ctx.permitidos]
+        partes = []
+        lesiones = {catalogo_service.revisar_lesiones(e, zonas, dolor)[2] for e in posibles
+                    if e.codigo not in ctx.permitidos} - {None}
+        if lesiones:  # lo más importante primero: la seguridad
+            partes.append(f"fuera por tu lesión de {reglas.lista(sorted(ctx.nombres_zonas.get(z, z).lower() for z in lesiones))}")
+        if permitidos:
+            grupos = {ctx.permitidos[e.codigo].grupo for e in permitidos}
+            if grupos == {reglas.GRUPO_CARDIO}:
+                partes.append("tu objetivo no lleva un bloque de cardio")
+            elif not grupos & grupos_plan:
+                nombres = reglas.lista(sorted(ctx.nombres_grupos.get(g, g).lower() for g in grupos))
+                partes.append(f"tu plan no tiene ejercicios aparte de {nombres}")
+            else:
+                partes.append("elegimos otros ejercicios para esos músculos, para variar y que la sesión entre en "
+                              "tus minutos")
+        if not partes:
+            return "sus ejercicios no son seguros para ti ahora."
+        return "; además, ".join(partes) + "."
+
+    fuera: list[dict] = []
+    vistas: set[str] = set()
+    for gm in gym.maquinas:
+        m = gm.maquina
+        if m is None or gm.estado == "retirada" or m.codigo in vistas:
+            continue
+        vistas.add(m.codigo)
+        if m.codigo in usadas:
+            continue
+        texto = "está marcada como malograda." if gm.estado == "malograda" else motivo({m.codigo})
+        fuera.append({"nombre": m.nombre, "motivo": texto})
+    for codigo, nombre, habilita in gym_service.IMPLEMENTOS:
+        if codigo not in (gym.implementos or []) or not habilita or set(habilita) & (usadas | vistas):
+            continue
+        fuera.append({"nombre": nombre, "motivo": motivo(set(habilita))})
+    return fuera
+
+
+def _sigue_siendo_seguro(rutina: Rutina, zonas: dict[str, str], dolor: set[str]) -> bool:
     """PG-20: el backend vuelve a revisar el plan guardado con las lesiones de HOY (y con el catálogo de hoy)."""
-    if rutina.parametros.get("zonas", {}) != zonas:
-        return False  # lesión nueva, cambio de estado o recuperada: se regenera
-    return all(catalogo_service.revisar_lesiones(re.ejercicio, zonas)[0] for d in rutina.dias for re in d.ejercicios)
+    p = rutina.parametros
+    if p.get("zonas", {}) != zonas or sorted(p.get("dolor_carga", [])) != sorted(dolor):
+        return False  # lesión nueva, cambio de estado, recuperada o ahora duele con carga: se regenera
+    return all(catalogo_service.revisar_lesiones(re.ejercicio, zonas, dolor)[0] for d in rutina.dias for re in d.ejercicios)
 
 
 def vigente(db: Session, usuario: Usuario) -> Rutina | None:
@@ -331,7 +475,7 @@ def vigente(db: Session, usuario: Usuario) -> Rutina | None:
     rutina = activa(db, usuario)
     if rutina is None or usuario_service.campos_faltantes(usuario):
         return rutina
-    if not _sigue_siendo_seguro(rutina, lesion_service.zonas_por_estado(usuario)):
+    if not _sigue_siendo_seguro(rutina, lesion_service.zonas_por_estado(usuario), lesion_service.zonas_dolor_carga(usuario)):
         rutina = generar(db, usuario, rutina.parametros.get("dias"), "lesion")
     return rutina
 
@@ -350,14 +494,62 @@ def nombres_grupos(db: Session) -> dict[str, str]:
     return {g.codigo: g.nombre for g in db.scalars(select(GrupoMuscular))}
 
 
+def texto_cardio(minutos: int, opciones: list[CardioOpcionOut]) -> str:
+    if not opciones:
+        return ""
+    otras = reglas.lista([o.nombre.lower() for o in opciones[1:3]])
+    texto = f"Al final, {minutos} minutos de {opciones[0].nombre.lower()} a ritmo cómodo (puedes hablar, pero te cuesta un poco)."
+    return texto + (f" También sirve: {otras}." if otras else "")
+
+
+def cardio_out(db: Session, parametros: dict, filtro=None) -> CardioOut | None:
+    """F6: el bloque de cardio guardado con el plan. `filtro(ejercicio) -> (sirve, precaucion)` para el día de hoy."""
+    guardado = (parametros or {}).get("cardio")
+    if not guardado or not guardado.get("opciones"):
+        return None
+    por_codigo = {e.codigo: e for e in db.scalars(select(Ejercicio).where(Ejercicio.codigo.in_(guardado["opciones"])))}
+    opciones = []
+    for codigo in guardado["opciones"]:
+        e = por_codigo.get(codigo)
+        if e is None or not e.activo:
+            continue
+        sirve, precaucion = filtro(e) if filtro else (True, False)
+        if sirve:
+            opciones.append(CardioOpcionOut(codigo=e.codigo, nombre=e.nombre, precaucion=precaucion))
+    if not opciones:
+        return None
+    return CardioOut(minutos=guardado["minutos"], opciones=opciones, texto=texto_cardio(guardado["minutos"], opciones))
+
+
+def _tope_mancuernas_plan(db: Session, rutina: Rutina) -> float | None | object:
+    """F2: si el plan es para un gym, su mancuerna más pesada; si no, la de todos tus gyms (valor por defecto)."""
+    lugar = (rutina.parametros or {}).get("lugar") or {}
+    if lugar.get("tipo") == "gym":
+        gym = db.get(Gym, lugar.get("gym_id"))
+        if gym is not None:
+            return pesos_service.tope_mancuernas([gym])
+    if lugar.get("tipo") == "casa":
+        return None
+    return pesos_service.TODOS_MIS_GYMS
+
+
 def a_plan_out(db: Session, rutina: Rutina) -> PlanOut:
     grupos = nombres_grupos(db)
     zonas = {z.codigo: z.nombre for z in db.scalars(select(ZonaLesion))}
     # Sprint 5: el peso de cada ejercicio para la próxima vez (estimado si nunca lo hiciste, o según tu historial).
     pesos = pesos_service.sugerir(db, db.get(Usuario, rutina.usuario_id), [
         pesos_service.Pedido(e.ejercicio, e.reps_min, e.reps_max, e.precaucion) for d in rutina.dias for e in d.ejercicios
-    ], ahora().date())
+    ], ahora().date(), tope_mancuernas_kg=_tope_mancuernas_plan(db, rutina))
+    p = rutina.parametros or {}
+    lugar = p.get("lugar")
+    cardio = cardio_out(db, p)
+    if cardio is not None:  # en el plan se muestran las 3 primeras; "Hoy" filtra por el gym del día
+        cardio.opciones = cardio.opciones[:3]
+        cardio.texto = texto_cardio(cardio.minutos, cardio.opciones)
+    minutos_cardio = cardio.minutos if cardio else 0
     return PlanOut(
+        lugar=LugarOut(**lugar) if lugar else None, cardio=cardio,
+        maquinas_fuera=[MaquinaFueraOut(**m) for m in p.get("maquinas_fuera") or []],
         id=rutina.id, version=rutina.version, origen=rutina.origen, modelo=rutina.modelo, motivo=rutina.motivo,  # type: ignore[arg-type]
         esquema=rutina.esquema, esquema_texto=reglas.TEXTO_ESQUEMA.get(rutina.esquema, rutina.esquema),
         objetivo_tipo=rutina.objetivo_tipo, explicacion=rutina.explicacion, avisos=list(rutina.avisos or []),
@@ -369,7 +561,7 @@ def a_plan_out(db: Session, rutina: Rutina) -> PlanOut:
                 grupos=[grupos.get(g, g) for g in d.grupos], explicacion=d.explicacion,
                 minutos_estimados=reglas.minutos_estimados([
                     reglas.EjercicioPlan("", e.series, e.reps_min, e.reps_max, e.descanso_seg) for e in d.ejercicios
-                ]),
+                ]) + minutos_cardio,
                 ejercicios=[
                     RutinaEjercicioOut(
                         id=e.id, orden=e.orden, ejercicio=ejercicio_breve(e.ejercicio, grupos), series=e.series,

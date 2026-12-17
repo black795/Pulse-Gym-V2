@@ -107,7 +107,7 @@ CURL = p.EjercicioDatos("peso_libre", False, "biceps")
 
 def test_peso_inicial_segun_el_perfil():
     hombre = p.PerfilFisico(nivel="principiante", sexo="masculino", peso_kg=80)
-    assert p.peso_inicial_reglas(PRENSA, hombre) == 48  # 80 × 0,6
+    assert p.peso_inicial_reglas(PRENSA, hombre) == 40  # 80 × 0,5 (F2: antes 0,6)
     mujer = p.PerfilFisico(nivel="principiante", sexo="femenino", peso_kg=80)
     assert p.peso_inicial_reglas(PRENSA, mujer) < p.peso_inicial_reglas(PRENSA, hombre)
     avanzado = p.PerfilFisico(nivel="avanzado", sexo="masculino", peso_kg=80)
@@ -133,6 +133,48 @@ def test_el_peso_de_la_ia_se_acota_a_un_margen_de_las_reglas(ia, esperado):
 
 def test_sin_equipo_la_ia_no_puede_poner_peso():
     assert p.validar_peso_ia(30, 0) == 0
+
+
+# ---------------- F2: peso inicial prudente, por mancuerna y con tope del gym ----------------
+ZANCADAS = p.EjercicioDatos("peso_libre", True, "cuadriceps", por_mancuerna=True)
+# El caso del informe de pruebas: 181 cm, 107 kg, intermedio. Antes: 41,5 kg en zancadas con mancuernas.
+ALAN = dict(nivel="intermedio", sexo="masculino", peso_kg=107)
+
+
+def test_zancadas_con_mancuernas_ya_no_sugieren_41_kilos():
+    sin_estatura = p.peso_inicial_reglas(ZANCADAS, p.PerfilFisico(**ALAN))
+    con_estatura = p.peso_inicial_reglas(ZANCADAS, p.PerfilFisico(**ALAN, altura_cm=181))
+    assert con_estatura <= sin_estatura <= 15  # por mancuerna
+    assert con_estatura == 10.5  # 25 × 1,81² ≈ 81,9 kg de referencia × 0,1 × 1,3
+
+
+def test_el_peso_de_referencia_usa_la_grasa_o_la_estatura_y_nunca_pasa_del_peso_real():
+    assert p.peso_referencia(p.PerfilFisico(**ALAN, altura_cm=181)) == pytest.approx(81.9, abs=0.1)
+    assert p.peso_referencia(p.PerfilFisico(**ALAN, grasa_pct=35)) == pytest.approx(107 * 0.65 / 0.85)
+    delgado = p.PerfilFisico(sexo="masculino", peso_kg=60, altura_cm=180, grasa_pct=8)
+    assert p.peso_referencia(delgado) == 60
+
+
+def test_el_peso_inicial_dice_por_mancuerna_y_trata_la_primera_serie_como_prueba():
+    s = p.sugerencia_inicial(10, 12, "reglas", reps_min=8, por_mancuerna=True)
+    assert s.unidad == "por_mancuerna" and "10 kg por mancuerna" in s.texto
+    assert "primera serie como prueba" in s.texto and "si no llegas a 8" in s.texto
+    assert p.sugerencia_inicial(40, 12, "reglas").unidad == "total"
+
+
+@pytest.mark.parametrize("sugerencia", [
+    p.sugerencia_inicial(41.5, 10, "reglas", por_mancuerna=True),
+    p.sugerir([vez(3, [(30, 10)] * 3)], HOY, 8, 10, True, por_mancuerna=True),  # tocaba subir a 32,5
+])
+def test_nunca_se_sugiere_mas_que_la_mancuerna_mas_pesada_del_gym(sugerencia):
+    s = p.acotar_mancuernas(sugerencia, 30)
+    assert s.peso_kg == 30 and "más pesadas de tu gym" in s.texto
+
+
+def test_el_tope_de_mancuernas_no_toca_barras_ni_maquinas():
+    barra = p.sugerencia_inicial(60, 10, "reglas")
+    assert p.acotar_mancuernas(barra, 30) is barra
+    assert p.acotar_mancuernas(p.sugerencia_inicial(20, 10, "reglas", por_mancuerna=True), None).peso_kg == 20
 
 
 def test_redondeo_de_medio_kilo_y_limites():

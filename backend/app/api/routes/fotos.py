@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, Query, Response, status
-from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import usuario_actual
@@ -47,7 +46,7 @@ def imagen(foto_id: int, exp: int = Query(...), firma: str = Query(..., max_leng
     foto = db.get(FotoMaquina, foto_id)
     if foto is None or not foto.archivo:
         raise ErrorNegocio("Foto no encontrada.", 404)
-    return FileResponse(
-        fotos_storage.ruta(foto.archivo), media_type="image/jpeg",
+    return Response(
+        fotos_storage.leer(foto.archivo), media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
     )

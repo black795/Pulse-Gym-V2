@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # PG-07 / PG-48: fotos de máquinas. Se guardan fuera de cualquier carpeta pública y solo se ven con un
     # enlace firmado que vence (máximo 60 minutos).
     fotos_dir: str = "./uploads/fotos"
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_bucket: str = "fotos"
     foto_max_mb: int = 10
     foto_max_px: int = 1280
     foto_enlace_minutos: int = 60
@@ -61,6 +64,7 @@ class Settings(BaseSettings):
 
     # PG-23 / PG-26: el plan se arma en menos de 20 s. Si la IA no termina a tiempo, se usa el plan de solo reglas.
     plan_tiempo_max_seg: float = 18.0
+    dieta_tiempo_max_seg: float = 20.0  # N4: la dieta se pide aparte, en paralelo con el plan
     plan_ia_reintentos: int = 2  # PG-26: máximo 2 reintentos con la IA antes de usar la versión de solo reglas
     plan_regeneraciones_dia: int = 3  # PG-23: el usuario puede pedir regenerar su plan hasta 3 veces al día
     # Si un pedido a la IA no volvió en estos segundos, se lanza una copia y se usa la que llegue primero
@@ -80,6 +84,7 @@ class Settings(BaseSettings):
     ia_limite_busquedas_web_dia: int = 3
     ia_limite_planes_dia: int = 5
     ia_limite_adaptaciones_dia: int = 30
+    ia_limite_dietas_dia: int = 5  # N4: dietas armadas con IA por día (después, con reglas)
     # PG-49: precio estimado (USD por millón de tokens) para calcular el costo diario, aunque se use la capa gratuita.
     ia_precio_entrada_usd_millon: float = 0.10
     ia_precio_salida_usd_millon: float = 0.40
@@ -110,6 +115,23 @@ class Settings(BaseSettings):
                 raise RuntimeError("SEED_DEMO debe ser false en producción (crearía una cuenta de prueba).")
             if self.correo_modo != "smtp":
                 raise RuntimeError("CORREO_MODO debe ser 'smtp' en producción (si no, nadie recibe los correos).")
+
+    def avisos_produccion(self) -> list[str]:
+        """F11: configuración que funciona pero pierde datos en hostings con disco temporal (ej. Render gratis).
+        Solo avisa en el registro del servidor: no impide arrancar."""
+        if self.entorno != "produccion":
+            return []
+        avisos = []
+        if self.database_url.startswith("sqlite"):
+            avisos.append("DATABASE_URL usa SQLite: en un disco temporal las cuentas y planes se pierden al reiniciar. "
+                          "Usa PostgreSQL.")
+        if bool(self.supabase_url) != bool(self.supabase_service_role_key):
+            avisos.append("Supabase Storage está a medias: faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY. "
+                          "Subir o ver fotos fallará con 503.")
+        elif not self.supabase_url:
+            avisos.append(f"Las fotos se guardan en el disco del servidor ({self.fotos_dir}): en un disco temporal se "
+                          "pierden al reiniciar. Configura Supabase Storage (SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY).")
+        return avisos
 
 
 @lru_cache

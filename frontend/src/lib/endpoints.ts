@@ -1,8 +1,8 @@
 import { api, subirArchivo } from './http';
 import type {
   Alerta, Confirmacion, Constancia, ConsentimientoEstado, DiaSemana, EjercicioDetalle, EjercicioUsado, HistorialSesiones, SesionPasadaEnvio, EjercicioFicha, EjercicioResumen, EstadoMaquina, Foto, GrupoMuscular, GymDetalle, GymMaquina, GymResumen,
-  GymsRespuesta, Hoy, Lesion, LesionesRespuesta, MaquinaCatalogo, Medicion, MotivoReemplazo, OpcionesReemplazo, Perfil,
-  PerfilEnvio, PlanEstado, Reconocimiento, Sesion, SesionVivo, TextoConsentimiento, Usuario, Zona,
+  DietaEstado, GymsRespuesta, Horario, HorarioItemEnvio, Hoy, Lesion, LugarEnvio, LesionesRespuesta, MaquinaCatalogo, Medicion, MotivoReemplazo, OpcionesReemplazo, Perfil,
+  PerfilEnvio, PlanEstado, PreferenciasDieta, Reconocimiento, Sesion, SesionVivo, TextoConsentimiento, Usuario, Zona,
 } from './tipos';
 
 export const authApi = {
@@ -85,7 +85,7 @@ export const fechaLocal = () => {
 export const planApi = {
   // PG-23: el plan se arma en menos de 20 s (si se regenera por una lesión nueva, también al pedirlo).
   ver: () => api<PlanEstado>('/plan', { limiteMs: 30_000 }),
-  generar: (dias?: DiaSemana[]) => api<PlanEstado>('/plan', { method: 'POST', body: dias ? { dias } : {}, limiteMs: 30_000 }),
+  generar: (dias: DiaSemana[], lugar: LugarEnvio) => api<PlanEstado>('/plan', { method: 'POST', body: { dias, lugar }, limiteMs: 30_000 }),
   // PG-28: la adaptación tarda menos de 10 s.
   hoy: (f: { gym_id?: number; dia?: DiaSemana } = {}) => {
     const p = new URLSearchParams({ fecha: fechaLocal() });
@@ -125,4 +125,18 @@ export const progresoApi = {
   ejercicios: () => api<{ ejercicios: EjercicioUsado[] }>(`/progreso/ejercicios?fecha=${fechaLocal()}`),
   ejercicio: (id: number) => api<EjercicioDetalle>(`/progreso/ejercicios/${id}?fecha=${fechaLocal()}`),
   alertas: () => api<{ alertas: Alerta[] }>(`/progreso/alertas?fecha=${fechaLocal()}`),
+};
+
+// N5: horario de cada día (gym, cardio, comidas). Guardar un día lo reemplaza; `copiar_a` lo repite en otros días.
+export const horarioApi = {
+  ver: () => api<Horario>('/horario'),
+  guardarDia: (dia: DiaSemana, items: HorarioItemEnvio[], copiar_a: DiaSemana[] = []) =>
+    api<Horario>(`/horario/${dia}`, { method: 'PUT', body: { items, copiar_a } }),
+};
+
+// N4: dieta sugerida (orientativa). `generar` puede tardar como el plan: la IA tiene hasta 20 s.
+export const dietaApi = {
+  ver: () => api<DietaEstado>('/dieta'),
+  preferencias: (d: PreferenciasDieta) => api<DietaEstado>('/dieta/preferencias', { method: 'PUT', body: d }),
+  generar: () => api<DietaEstado>('/dieta/generar', { method: 'POST', limiteMs: 45_000 }),
 };

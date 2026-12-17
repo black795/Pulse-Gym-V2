@@ -11,6 +11,9 @@ import io
 import logging
 import time
 import uuid
+from urllib.parse import quote
+
+import httpx
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -36,12 +39,45 @@ def _raiz() -> Path:
     return raiz
 
 
+def remoto() -> bool:
+    cfg = get_settings()
+    if bool(cfg.supabase_url) != bool(cfg.supabase_service_role_key):
+        raise ErrorNegocio("Configuración de almacenamiento incompleta.", 503)
+    return bool(cfg.supabase_url)
+
+
+def _peticion(metodo: str, relativa: str = "", **kwargs):
+    cfg = get_settings()
+    if relativa and (relativa.startswith("/") or any(p in ("", ".", "..") for p in relativa.split("/"))):
+        raise ErrorNegocio("Foto no encontrada.", 404)
+    base = cfg.supabase_url.rstrip("/") + "/storage/v1/object/"
+    bucket = quote(cfg.supabase_bucket, safe="")
+    path = ("authenticated/" if metodo == "GET" else "") + bucket
+    if relativa:
+        path += "/" + quote(relativa, safe="/")
+    headers = {"apikey": cfg.supabase_service_role_key, "Authorization": "Bearer " + cfg.supabase_service_role_key}
+    headers.update(kwargs.pop("headers", {}))
+    try:
+        r = httpx.request(metodo, base + path, headers=headers, timeout=20.0, **kwargs)
+    except httpx.RequestError:
+        raise ErrorNegocio("Almacenamiento temporalmente no disponible.", 503) from None
+    if metodo == "GET" and (r.status_code == 404 or (r.status_code == 400 and 'not found' in r.text.lower())):
+        raise ErrorNegocio("Foto no encontrada.", 404)
+    if not r.is_success:
+        raise ErrorNegocio("Almacenamiento temporalmente no disponible.", 503)
+    return r
+
+
 def guardar(contenido: bytes, usuario_id: int) -> str:
     """Valida, reduce y guarda la foto. Devuelve la ruta relativa que se guarda en la base."""
     relativa = f"{usuario_id}/{uuid.uuid4().hex}.jpg"
-    destino = _raiz() / relativa
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    destino.write_bytes(procesar(contenido))
+    datos = procesar(contenido)
+    if remoto():
+        _peticion("POST", relativa, content=datos, headers={"Content-Type": "image/jpeg"})
+    else:
+        destino = _raiz() / relativa
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(datos)
     return relativa
 
 
@@ -74,14 +110,24 @@ def ruta(relativa: str) -> Path:
 
 
 def leer(relativa: str) -> bytes:
-    return ruta(relativa).read_bytes()
+    if remoto():
+        return _peticion("GET", relativa).content
+    try:
+        return ruta(relativa).read_bytes()
+    except FileNotFoundError:
+        raise ErrorNegocio("Foto no encontrada.", 404) from None
 
 
 def borrar(relativas: list[str]) -> None:
     """Borra los archivos (se llama DESPUÉS de confirmar el cambio en la base)."""
     for r in relativas:
         try:
-            ruta(r).unlink(missing_ok=True)
+            if remoto():
+                if r.startswith("/") or any(p in ("", ".", "..") for p in r.split("/")):
+                    raise ErrorNegocio("Ruta rechazada.", 404)
+                _peticion("DELETE", json={"prefixes": [r]})
+            else:
+                ruta(r).unlink(missing_ok=True)
         except PermissionError:
             log.warning("No se pudo borrar una foto: PERMISO")
         except OSError:

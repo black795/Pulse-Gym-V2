@@ -52,6 +52,11 @@ def zonas_por_estado(usuario: Usuario) -> dict[str, str]:
     return zonas
 
 
+def zonas_dolor_carga(usuario: Usuario) -> set[str]:
+    """Zonas cuya lesión (activa o en reintroducción) "duele con carga": ahí no va peso externo (F1)."""
+    return {l.zona.codigo for l in usuario.lesiones if l.estado in ESTADOS_QUE_LIMITAN and l.duele_con_carga}
+
+
 def _preparar_creacion(db: Session, usuario: Usuario, datos: LesionIn) -> Lesion:
     """Prepara la lesión sin confirmar la transacción del caso de uso que llama."""
     consentimiento_service.exigir_consentimiento(usuario)

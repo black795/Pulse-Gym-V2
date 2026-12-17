@@ -4,12 +4,13 @@
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { IconCalendar, IconChevronDown, IconClock, IconRefresh, IconShield, IconZap } from '../components/Icons';
+import { BloqueCardio } from '../components/BloqueCardio';
+import { IconCalendar, IconChevronDown, IconClock, IconFlame, IconMapPin, IconRefresh, IconShield, IconZap } from '../components/Icons';
 import { LineaPeso } from '../components/PesoSugerido';
 import { Aviso, Insignia } from '../components/UI';
-import { planApi } from '../lib/endpoints';
+import { dietaApi, gymsApi, planApi } from '../lib/endpoints';
 import { ApiError } from '../lib/http';
-import type { DiaSemana, Plan, PlanEstado, RutinaDia } from '../lib/tipos';
+import type { Cardio, DiaSemana, DietaEstado, GymResumen, LugarEnvio, Plan, PlanEstado, RutinaDia } from '../lib/tipos';
 
 export const DIAS: { valor: DiaSemana; corto: string }[] = [
   { valor: 'lunes', corto: 'Lun' }, { valor: 'martes', corto: 'Mar' }, { valor: 'miercoles', corto: 'Mié' },
@@ -22,6 +23,12 @@ const DIA_DE_HOY = DIAS[(new Date().getDay() + 6) % 7].valor; // getDay(): 0 = d
 export const descanso = (seg: number) => (seg < 60 ? `${seg} s` : `${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')} min`);
 export const repeticiones = (min: number, max: number) => (min === max ? `${min}` : `${min}–${max}`);
 const ORIGEN = { ia: 'IA', mixto: 'IA + reglas', reglas: 'Reglas' };
+const CASA = 'casa';
+
+/** F4: "casa" o "gym:12" ↔ lo que espera el backend. */
+const aLugar = (valor: string): LugarEnvio | null =>
+  valor === CASA ? { tipo: 'casa' } : valor.startsWith('gym:') ? { tipo: 'gym', gym_id: Number(valor.slice(4)) } : null;
+const deLugar = (l: Plan['lugar']) => (!l ? '' : l.tipo === 'casa' ? CASA : `gym:${l.gym_id}`);
 export const EQUIPO: Record<string, string> = { maquina: 'Máquina', peso_libre: 'Peso libre', sin_equipo: 'Sin equipo' };
 
 export default function Plan() {
@@ -32,6 +39,10 @@ export default function Plan() {
   const [dias, setDias] = useState<DiaSemana[]>([]);
   const [editarDias, setEditarDias] = useState(false);
   const [diaVisto, setDiaVisto] = useState<DiaSemana | null>(null);
+  const [gyms, setGyms] = useState<GymResumen[] | null>(null);
+  const [lugar, setLugar] = useState('');
+  const [dieta, setDieta] = useState<DietaEstado | null>(null);
+  const [armandoDieta, setArmandoDieta] = useState(false);
 
   function recibir(e: PlanEstado) {
     setEstado(e);
@@ -39,15 +50,28 @@ export default function Plan() {
     setDias(e.dias_sugeridos.length ? e.dias_sugeridos : e.plan?.dias.map(d => d.dia) ?? []);
     const diasPlan = e.plan?.dias.map(d => d.dia) ?? [];
     setDiaVisto(v => (v && diasPlan.includes(v) ? v : diasPlan.includes(DIA_DE_HOY) ? DIA_DE_HOY : diasPlan[0] ?? null));
+    setLugar(l => l || deLugar(e.plan?.lugar));
   }
 
   useEffect(() => {
     planApi.ver().then(recibir).catch(e => setError(e.message)).finally(() => setCargando(false));
+    gymsApi.listar().then(d => setGyms(d.gyms)).catch(() => setGyms([]));
+    dietaApi.ver().then(setDieta).catch(() => setDieta(null)); // la dieta es un extra: si falla, el plan sigue
   }, []);
 
+  /** N4: si la persona quiere dieta, se arma junto con el plan (en paralelo, para no alargar la espera). */
+  async function armarDieta() {
+    setArmandoDieta(true);
+    try { setDieta(await dietaApi.generar()); } catch { /* el plan no depende de la dieta; se puede pedir desde /dieta */ }
+    finally { setArmandoDieta(false); }
+  }
+
   async function armar() {
+    const donde = aLugar(lugar);
+    if (!donde) { setError('Elige dónde vas a entrenar.'); return; }
     setError(null); setArmando(true);
-    try { recibir(await planApi.generar(dias)); setEditarDias(false); }
+    if (dieta?.puede_generar) void armarDieta();
+    try { recibir(await planApi.generar(dias, donde)); setEditarDias(false); }
     catch (e) {
       setError(e instanceof ApiError && e.codigo === 'tiempo_agotado'
         ? 'El servidor tardó demasiado. Intenta de nuevo en un momento.'
@@ -115,8 +139,9 @@ export default function Plan() {
             {dias.length === 0 ? 'Elige al menos un día.' : `${dias.length} ${dias.length === 1 ? 'día' : 'días'} por semana.`}
             {plan && ` Te quedan ${estado.regeneraciones_restantes} de ${estado.regeneraciones_max} regeneraciones hoy.`}
           </p>
+          <ElegirLugar gyms={gyms} valor={lugar} onCambio={setLugar} />
           {armando && <Aviso tipo="info">La IA está armando tu semana. Puede tardar hasta 20 segundos…</Aviso>}
-          <button className="btn" disabled={armando || dias.length === 0 || (!!plan && estado.regeneraciones_restantes === 0)} onClick={armar}>
+          <button className="btn" disabled={armando || dias.length === 0 || !aLugar(lugar) || (!!plan && estado.regeneraciones_restantes === 0)} onClick={armar}>
             <IconZap width={18} height={18} /> {armando ? 'Armando…' : plan ? 'Regenerar con estos días' : 'Armar mi plan'}
           </button>
           {plan && !armando && <button className="btn btn-texto" style={{ alignSelf: 'center' }} onClick={() => setEditarDias(false)}>Cancelar</button>}
@@ -127,6 +152,11 @@ export default function Plan() {
         <>
           <section className="card stack" style={{ gap: 8, borderColor: 'var(--neon)', boxShadow: '0 0 0 3px var(--primary-tint)' }}>
             <h2 style={{ fontSize: 16 }}>Por qué este plan</h2>
+            {plan.lugar && (
+              <p className="muted fila" style={{ fontSize: 13, gap: 6 }}>
+                <IconMapPin width={15} height={15} aria-hidden="true" /> Plan para: <b>{plan.lugar.nombre}</b>
+              </p>
+            )}
             <p style={{ fontSize: 14, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{plan.explicacion}</p>
             <details>
               <summary className="control-detalles">
@@ -141,6 +171,20 @@ export default function Plan() {
 
           {plan.avisos.map(a => <Aviso key={a} tipo="info">{a}</Aviso>)}
 
+          <TarjetaDieta dieta={dieta} armando={armandoDieta} />
+
+          {!!plan.maquinas_fuera?.length && (
+            <details className="card">
+              <summary className="control-detalles">
+                Máquinas de {plan.lugar?.nombre ?? 'tu gym'} que no usa este plan ({plan.maquinas_fuera.length})
+                <IconChevronDown width={16} height={16} aria-hidden="true" />
+              </summary>
+              <ul className="stack" style={{ gap: 6, marginTop: 10, paddingLeft: 18, fontSize: 13.5 }}>
+                {plan.maquinas_fuera.map(m => <li key={m.nombre}><b>{m.nombre}:</b> {m.motivo}</li>)}
+              </ul>
+            </details>
+          )}
+
           <div className="tabs-dias" role="tablist" aria-label="Días del plan">
             {plan.dias.map(d => (
               <button key={d.dia} role="tab" aria-selected={d.dia === diaVisto} className="tab-dia" onClick={() => setDiaVisto(d.dia)}>
@@ -150,7 +194,7 @@ export default function Plan() {
             ))}
           </div>
 
-          {dia && <DiaDelPlan dia={dia} origen={plan.origen} />}
+          {dia && <DiaDelPlan dia={dia} origen={plan.origen} cardio={plan.cardio} />}
 
           {!editarDias && <BotonRegenerar className="solo-movil" restantes={estado!.regeneraciones_restantes} disabled={armando} onClick={() => setEditarDias(true)} />}
         </>
@@ -168,7 +212,51 @@ function BotonRegenerar({ className, restantes, disabled, onClick }: { className
   );
 }
 
-function DiaDelPlan({ dia, origen }: { dia: RutinaDia; origen: Plan['origen'] }) {
+/** N4: acceso a la dieta sugerida desde el plan. */
+function TarjetaDieta({ dieta, armando }: { dieta: DietaEstado | null; armando: boolean }) {
+  if (!dieta) return null;
+  const d = dieta.dieta;
+  const texto = armando ? 'Armando tu dieta junto con tu plan…'
+    : d ? `Unas ${d.calorias_entreno} kcal los días que entrenas y ${d.calorias_descanso} los de descanso, con ${d.proteina_g} g de proteína.`
+    : dieta.preferencias?.quiere_dieta === false ? 'Desactivaste la dieta sugerida. Puedes activarla cuando quieras.'
+    : 'Cuéntanos tus gustos y alergias y te sugerimos qué comer los días que entrenas y los de descanso.';
+  return (
+    <Link to="/dieta" className="card fila" style={{ textDecoration: 'none', color: 'inherit', gap: 12 }}>
+      <IconFlame width={22} height={22} style={{ color: 'var(--primary-dark)', flexShrink: 0 }} aria-hidden="true" />
+      <span className="stack" style={{ gap: 2 }}>
+        <b style={{ fontSize: 15 }}>{d ? 'Tu dieta sugerida' : '¿Quieres una dieta sugerida?'}{d?.desactualizada ? ' · conviene actualizarla' : ''}</b>
+        <span className={armando ? 'muted pulse-latido' : 'muted'} style={{ fontSize: 13.5 }}>{texto}</span>
+      </span>
+    </Link>
+  );
+}
+
+/** F4: antes de armar o regenerar, siempre se pregunta dónde vas a entrenar. */
+function ElegirLugar({ gyms, valor, onCambio }: { gyms: GymResumen[] | null; valor: string; onCambio: (v: string) => void }) {
+  return (
+    <fieldset className="stack" style={{ gap: 8, border: 0, padding: 0, margin: 0 }}>
+      <legend style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>¿Dónde vas a entrenar?</legend>
+      {gyms === null
+        ? <p className="muted" style={{ fontSize: 13 }}>Cargando tus gyms…</p>
+        : (
+          <div className="chips" role="group" aria-label="Lugar de entrenamiento">
+            {gyms.map(g => (
+              <button key={g.id} type="button" className="chip" aria-pressed={valor === `gym:${g.id}`} onClick={() => onCambio(`gym:${g.id}`)}>
+                {g.nombre}
+              </button>
+            ))}
+            <button type="button" className="chip" aria-pressed={valor === CASA} onClick={() => onCambio(CASA)}>En casa, sin equipo</button>
+          </div>
+        )}
+      <p className="muted" style={{ fontSize: 13 }}>
+        {gyms?.length === 0 ? 'Todavía no registraste un gym. ' : 'El plan usa solo el equipo de ese lugar. '}
+        <Link to="/gyms">Registrar un gym</Link>
+      </p>
+    </fieldset>
+  );
+}
+
+function DiaDelPlan({ dia, origen, cardio }: { dia: RutinaDia; origen: Plan['origen']; cardio?: Cardio | null }) {
   return (
     <section className="stack" style={{ gap: 10 }} aria-label={`${dia.dia_nombre}: ${dia.enfoque}`}>
       <div className="stack" style={{ gap: 4 }}>
@@ -232,6 +320,7 @@ function DiaDelPlan({ dia, origen }: { dia: RutinaDia; origen: Plan['origen'] })
             </article>
           );
         })}
+        {cardio && <BloqueCardio cardio={cardio} />}
       </div>
     </section>
   );

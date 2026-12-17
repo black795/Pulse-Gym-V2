@@ -228,6 +228,12 @@ def _gym(db: Session, s: SesionEntreno) -> Gym | None:
     return db.get(Gym, s.gym_id) if s.gym_id else None
 
 
+def _tope_mancuernas(db: Session, s: SesionEntreno) -> float | None:
+    """F2: la mancuerna más pesada del gym de la sesión (el peso sugerido nunca la pasa)."""
+    gym = _gym(db, s)
+    return pesos_service.tope_mancuernas([gym] if gym else [])
+
+
 def _codigos_libres(db: Session, s: SesionEntreno, se: SesionEjercicio, motivo: str) -> set[str]:
     """Lo que hay disponible en el gym de la sesión. Si la máquina está ocupada, esa máquina no cuenta."""
     gym = _gym(db, s)
@@ -243,7 +249,8 @@ def _opciones(db: Session, usuario: Usuario, s: SesionEntreno, se: SesionEjercic
     zonas = _zonas_con_molestia(db, usuario, zona if motivo == "molestia_dolor" else None)
     en_sesion = {e.ejercicio_id for e in s.ejercicios if not e.cerrado}
     return [a for a in catalogo_service.alternativas(db, se.ejercicio, zonas=zonas,
-                                                      maquinas_disponibles=_codigos_libres(db, s, se, motivo), limite=30)
+                                                      maquinas_disponibles=_codigos_libres(db, s, se, motivo), limite=30,
+                                                      dolor_carga=lesion_service.zonas_dolor_carga(usuario))
             if a.id not in en_sesion][:6]
 
 
@@ -366,7 +373,7 @@ def completar_con_plan(db: Session, usuario: Usuario, sesion_id: int) -> SesionE
     abiertos = [se for se in s.ejercicios if not se.cerrado]
     sugeridos = pesos_service.sugerir(db, usuario, [
         pesos_service.Pedido(se.ejercicio, se.reps_min, se.reps_max, se.precaucion) for se in abiertos if not se.series_hechas
-    ], s.fecha)
+    ], s.fecha, tope_mancuernas_kg=_tope_mancuernas(db, s))
     for se in abiertos:
         hechos = {x.numero_serie for x in se.series_hechas}
         ultima = se.series_hechas[-1] if se.series_hechas else None
@@ -468,7 +475,7 @@ def a_out(db: Session, usuario: Usuario, s: SesionEntreno) -> SesionOut:
     # Sprint 5 (PG-41/PG-42): el peso para hoy, solo mientras entrenas.
     sugerencias = pesos_service.sugerir(db, usuario, [
         pesos_service.Pedido(e.ejercicio, e.reps_min, e.reps_max, e.precaucion) for e in s.ejercicios if not e.cerrado
-    ], s.fecha) if s.estado == "en_curso" else {}
+    ], s.fecha, tope_mancuernas_kg=_tope_mancuernas(db, s)) if s.estado == "en_curso" else {}
     ejercicios = []
     for e in s.ejercicios:
         historial = _historial(db, usuario, e.ejercicio_id, s)

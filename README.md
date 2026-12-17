@@ -91,3 +91,7 @@ Solo funciona con la versión publicada (`npm run build`, servida por HTTPS): en
 ## Catálogo de máquinas y ejercicios
 Se edita en `backend/catalogo/*.json` y se carga con `python -m app.scripts.cargar_catalogo`
 (`--validar` solo revisa, `--estricto` además exige fotos). Repetirlo no duplica nada.
+
+### Fotografías persistentes en el despliegue
+
+Para usar Supabase Storage, crear un bucket privado `fotos` y configurar únicamente en el backend `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (clave legacy service_role) y `SUPABASE_BUCKET=fotos`. No publicar la clave. Sin las dos primeras variables se mantiene el almacenamiento local `FOTOS_DIR`. Los enlaces temporales de la API y el procesamiento de imágenes se mantienen. Los archivos locales existentes no se migran automáticamente.

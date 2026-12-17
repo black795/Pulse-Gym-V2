@@ -1,15 +1,34 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DiaSemana = Literal["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
 
 
+class LugarIn(BaseModel):
+    """F4: dónde vas a entrenar con este plan. "gym" usa solo el equipo de ese gym; "casa", solo ejercicios sin
+    equipo."""
+    model_config = ConfigDict(extra="forbid")
+    tipo: Literal["gym", "casa"]
+    gym_id: int | None = None
+
+    @model_validator(mode="after")
+    def _gym_con_id(self) -> "LugarIn":
+        if self.tipo == "gym" and self.gym_id is None:
+            raise ValueError("Elige en qué gym vas a entrenar.")
+        if self.tipo == "casa":
+            self.gym_id = None
+        return self
+
+
 class GenerarPlanIn(BaseModel):
-    """PG-23: el usuario elige qué días entrena. Si no los manda, se usan los del plan actual (o unos sugeridos)."""
+    """PG-23: el usuario elige qué días entrena. Si no los manda, se usan los del plan actual (o unos sugeridos).
+    F4: `lugar` es dónde va a entrenar; la app siempre lo pregunta. Sin él (clientes anteriores) se usa el lugar del
+    plan actual o, si no hay, el equipo de todos tus gyms."""
     model_config = ConfigDict(extra="forbid")
     dias: list[DiaSemana] | None = Field(default=None, min_length=1, max_length=7)
+    lugar: LugarIn | None = None
 
     @field_validator("dias")
     @classmethod
@@ -36,6 +55,7 @@ class PesoSugeridoOut(BaseModel):
     tipo: Literal["inicial", "subir", "mantener", "bajar", "retorno"]
     origen: Literal["historial", "ia", "reglas"]
     texto: str
+    unidad: Literal["total", "por_mancuerna"] = "total"  # F2: con mancuernas, el peso es el de cada una
 
 
 class RutinaEjercicioOut(BaseModel):
@@ -68,6 +88,32 @@ class LesionEscudoOut(BaseModel):
     estado: Literal["activa", "reintroduccion"]
 
 
+class LugarOut(BaseModel):
+    """F4: para qué lugar se armó el plan."""
+    tipo: Literal["gym", "casa"]
+    gym_id: int | None
+    nombre: str
+
+
+class CardioOpcionOut(BaseModel):
+    codigo: str
+    nombre: str
+    precaucion: bool
+
+
+class CardioOut(BaseModel):
+    """F6: bloque de cardio al final de cada día."""
+    minutos: int
+    opciones: list[CardioOpcionOut]  # la primera es la recomendada; las demás, alternativas
+    texto: str
+
+
+class MaquinaFueraOut(BaseModel):
+    """F5: una máquina o implemento del gym que el plan no usa, y por qué."""
+    nombre: str
+    motivo: str
+
+
 class PlanOut(BaseModel):
     id: int
     version: int
@@ -84,6 +130,9 @@ class PlanOut(BaseModel):
     creada_at: datetime
     duracion_ms: int
     dias: list[RutinaDiaOut]
+    lugar: LugarOut | None = None  # None en planes armados antes de preguntar el lugar
+    cardio: CardioOut | None = None
+    maquinas_fuera: list[MaquinaFueraOut] = []
 
 
 class PlanEstadoOut(BaseModel):
@@ -140,6 +189,7 @@ class SesionHoyOut(BaseModel):
     sugerir_fotos: bool  # el gym no tiene máquinas registradas
     minutos_estimados: int
     duracion_ms: int
+    cardio: CardioOut | None = None  # F6: con lo que hay hoy en este gym
 
 
 class SiguienteDiaOut(BaseModel):

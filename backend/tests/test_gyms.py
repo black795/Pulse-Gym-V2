@@ -146,8 +146,37 @@ def test_alternativas_usan_lo_disponible_en_el_gym(client, gym):
 # ---------------- PG-14 ----------------
 def test_lista_de_implementos(client, registrar):
     codigos = [i["codigo"] for i in client.get("/api/implementos", headers=registrar()).json()]
-    assert codigos == ["mancuernas", "barra", "discos", "banco_plano", "banco_inclinable", "rack",
-                       "barra_dominadas", "kettlebell", "bandas", "colchoneta"]
+    assert codigos == ["mancuernas", "barra", "discos", "banco_plano", "banco_inclinable", "banco_predicador",
+                       "banco_abdominal", "banco_romano", "rack", "barra_dominadas", "paralelas", "kettlebell",
+                       "bandas", "colchoneta"]
+
+
+def test_el_banco_regulable_tambien_sirve_como_banco_plano(client, gym):
+    h, gid = gym()
+    client.put(f"/api/gyms/{gid}/implementos", json={"implementos": ["banco_inclinable"]}, headers=h)
+    assert set(client.get(f"/api/gyms/{gid}/disponibles", headers=h).json()) == {"BANCO_INCLINADO", "BANCO_PLANO"}
+
+
+# ---------------- F3: el ejercicio necesita TODO su equipo ----------------
+def _alternativas(client, h, gid, codigo):
+    eid = next(e["id"] for e in client.get("/api/catalogo/ejercicios", headers=h).json() if e["codigo"] == codigo)
+    return {a["codigo"] for a in client.get(f"/api/catalogo/ejercicios/{eid}/alternativas?gym_id={gid}&limite=100", headers=h).json()}
+
+
+def test_sin_banco_predicador_no_se_ofrece_el_curl_en_predicador(client, gym):
+    h, gid = gym()  # el caso «Mutant»: tiene barra (incluye barra Z) y mancuernas, pero no el banco
+    client.put(f"/api/gyms/{gid}/implementos", json={"implementos": ["barra", "mancuernas"]}, headers=h)
+    assert "CURL_PREDICADOR" not in _alternativas(client, h, gid, "CURL_MANCUERNAS")
+    client.put(f"/api/gyms/{gid}/implementos", json={"implementos": ["barra", "mancuernas", "banco_predicador"]}, headers=h)
+    assert "CURL_PREDICADOR" in _alternativas(client, h, gid, "CURL_MANCUERNAS")
+
+
+def test_press_de_banca_necesita_barra_y_banco(client, gym):
+    h, gid = gym()
+    client.put(f"/api/gyms/{gid}/implementos", json={"implementos": ["barra"]}, headers=h)
+    assert "PRESS_BANCA_BARRA" not in _alternativas(client, h, gid, "FLEXIONES")
+    client.put(f"/api/gyms/{gid}/implementos", json={"implementos": ["barra", "banco_plano"]}, headers=h)
+    assert "PRESS_BANCA_BARRA" in _alternativas(client, h, gid, "FLEXIONES")
 
 
 def test_marcar_implementos_y_peso_maximo_de_mancuernas(client, gym):

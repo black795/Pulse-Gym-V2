@@ -7,6 +7,7 @@ import AppShell from './layouts/AppShell';
 import AgregarMaquinas from './pages/AgregarMaquinas';
 import CatalogoEjercicios from './pages/CatalogoEjercicios';
 import Consentimiento from './pages/Consentimiento';
+import Dieta from './pages/Dieta';
 import GymDetalle from './pages/GymDetalle';
 import Inicio from './pages/Inicio';
 import Lesiones from './pages/Lesiones';
@@ -40,6 +41,7 @@ export default function App() {
             <Route element={<RequiereSesion><AppShell /></RequiereSesion>}>
               <Route index element={<Inicio />} />
               <Route path="/plan" element={<Plan />} />
+              <Route path="/dieta" element={<Dieta />} />
               <Route path="/progreso" element={<Progreso />} />
               <Route path="/progreso/ejercicios/:id" element={<ProgresoEjercicio />} />
               <Route path="/registrar-pasado" element={<RegistrarPasado />} />

@@ -46,13 +46,16 @@ def _siguiente(rutina: Rutina, dia_hoy: str) -> RutinaDia | None:
     return None
 
 
-def _firma(rutina_dia: RutinaDia, gym: Gym | None, codigos: set[str], zonas: dict[str, str]) -> str:
+def _firma(rutina_dia: RutinaDia, gym: Gym | None, codigos: set[str], zonas: dict[str, str], dolor: set[str]) -> str:
     datos = {"dia": rutina_dia.id, "gym": gym.id if gym else None, "codigos": sorted(codigos), "zonas": zonas}
+    if dolor:  # solo si hay: así las adaptaciones guardadas antes de F1 siguen valiendo
+        datos["dolor_carga"] = sorted(dolor)
     return hashlib.sha256(json.dumps(datos, sort_keys=True).encode()).hexdigest()
 
 
-def _motivo_regla(e, gym: Gym | None, codigos: set[str], zonas: dict[str, str], nombres_zonas: dict[str, str]) -> str:
-    permitido, _, zona = catalogo_service.revisar_lesiones(e, zonas)
+def _motivo_regla(e, gym: Gym | None, codigos: set[str], zonas: dict[str, str], nombres_zonas: dict[str, str],
+                  dolor: set[str] = frozenset()) -> str:
+    permitido, _, zona = catalogo_service.revisar_lesiones(e, zonas, dolor)
     if not permitido:
         return f"Tu lesión de {nombres_zonas.get(zona, zona).lower()} no permite {e.nombre.lower()} por ahora."
     if gym is None:
@@ -66,14 +69,16 @@ def _motivo_regla(e, gym: Gym | None, codigos: set[str], zonas: dict[str, str], 
             return f"La máquina {m.nombre} está malograda en este gym."
         if estados.get(m.id) == "retirada":
             return f"La máquina {m.nombre} ya no está en este gym."
-    return f"Este gym no tiene {reglas.lista([m.nombre for m in maquinas]) or 'el equipo necesario'}."
+    faltan = catalogo_service.faltantes(e, codigos)  # F3: solo lo que falta, no todo su equipo
+    return f"Este gym no tiene {reglas.lista(faltan) or 'el equipo necesario'}."
 
 
 def adaptar(db: Session, usuario: Usuario, rutina_dia: RutinaDia, gym: Gym | None, fecha: date) -> SesionHoyOut:
     cfg = get_settings()
     codigos = gym_service.codigos_disponibles(gym) if gym else set()
     zonas = lesion_service.zonas_por_estado(usuario)
-    firma = _firma(rutina_dia, gym, codigos, zonas)
+    dolor = lesion_service.zonas_dolor_carga(usuario)
+    firma = _firma(rutina_dia, gym, codigos, zonas, dolor)
     guardada = db.scalar(
         select(AdaptacionDia).where(
             AdaptacionDia.usuario_id == usuario.id, AdaptacionDia.rutina_dia_id == rutina_dia.id,
@@ -87,20 +92,21 @@ def adaptar(db: Session, usuario: Usuario, rutina_dia: RutinaDia, gym: Gym | Non
     grupos = plan_service.nombres_grupos(db)
     nombres_zonas = {z: n for z, n in ((l.zona.codigo, l.zona.nombre) for l in usuario.lesiones)}
     usados = {re.ejercicio_id for re in rutina_dia.ejercicios
-              if catalogo_service.disponible(re.ejercicio, codigos) and catalogo_service.revisar_lesiones(re.ejercicio, zonas)[0]}
+              if catalogo_service.disponible(re.ejercicio, codigos) and catalogo_service.revisar_lesiones(re.ejercicio, zonas, dolor)[0]}
     filas: list[dict] = []  # en orden: {"re", "ejercicio", "opciones", "motivo"}
     omitidos: list[OmitidoOut] = []
     for re in rutina_dia.ejercicios:
         e = re.ejercicio
-        permitido, precaucion, _ = catalogo_service.revisar_lesiones(e, zonas)
+        permitido, precaucion, _ = catalogo_service.revisar_lesiones(e, zonas, dolor)
         if permitido and catalogo_service.disponible(e, codigos):
             filas.append({"re": re, "ejercicio": e, "precaucion": precaucion, "opciones": None, "motivo": None})
             continue
         opciones = [
-            a for a in catalogo_service.alternativas(db, e, zonas=zonas, maquinas_disponibles=codigos, limite=20)
+            a for a in catalogo_service.alternativas(db, e, zonas=zonas, maquinas_disponibles=codigos, limite=20,
+                                                     dolor_carga=dolor)
             if a.id not in usados
         ][:MAX_OPCIONES]
-        motivo = _motivo_regla(e, gym, codigos, zonas, nombres_zonas)
+        motivo = _motivo_regla(e, gym, codigos, zonas, nombres_zonas, dolor)
         if not opciones:
             omitidos.append(OmitidoOut(nombre=e.nombre, motivo=f"{motivo} No encontramos un reemplazo seguro en este gym."))
             continue
@@ -148,15 +154,22 @@ def adaptar(db: Session, usuario: Usuario, rutina_dia: RutinaDia, gym: Gym | Non
         avisos.append("No tienes un gym registrado: hoy usamos ejercicios sin equipo.")
     if any(x.precaucion for x in ejercicios):
         avisos.append("Los ejercicios con precaución hazlos suave y detente si sientes dolor.")
+    rutina = db.get(Rutina, rutina_dia.rutina_id)
+    # F6: el cardio del plan que se puede hacer HOY en este gym (equipo) y con tus lesiones de hoy.
+    cardio = plan_service.cardio_out(db, rutina.parametros, lambda e: (
+        catalogo_service.disponible(e, codigos) and catalogo_service.revisar_lesiones(e, zonas, dolor)[0],
+        catalogo_service.revisar_lesiones(e, zonas, dolor)[1],
+    ))
     sesion = SesionHoyOut(
-        dia=rutina_dia.dia_semana, dia_nombre=reglas.NOMBRES_DIAS[rutina_dia.dia_semana], enfoque=rutina_dia.enfoque,  # type: ignore[arg-type]
+        dia=rutina_dia.dia_semana, dia_nombre=reglas.NOMBRES_DIAS[rutina_dia.dia_semana],  # type: ignore[arg-type]
+        enfoque=_enfoque_hoy(rutina_dia.enfoque, [x.ejercicio.musculo_principal for x in ejercicios]),
         gym_id=gym.id if gym else None, gym_nombre=gym.nombre if gym else None, origen=origen, modelo=modelo,  # type: ignore[arg-type]
         ejercicios=ejercicios, cambios=sum(1 for x in ejercicios if x.cambio), omitidos=omitidos, avisos=avisos,
         sugerir_fotos=gym is not None and not any(gm.estado != "retirada" for gm in gym.maquinas),
         minutos_estimados=reglas.minutos_estimados([
             reglas.EjercicioPlan("", x.series, x.reps_min, x.reps_max, x.descanso_seg) for x in ejercicios
-        ]),
-        duracion_ms=int((time.perf_counter() - inicio) * 1000),
+        ]) + (cardio.minutos if cardio else 0),
+        duracion_ms=int((time.perf_counter() - inicio) * 1000), cardio=cardio,
     )
     db.add(AdaptacionDia(
         usuario_id=usuario.id, gym_id=gym.id if gym else None, rutina_dia_id=rutina_dia.id, fecha=fecha, firma=firma,
@@ -164,6 +177,16 @@ def adaptar(db: Session, usuario: Usuario, rutina_dia: RutinaDia, gym: Gym | Non
     ))
     db.commit()
     return sesion
+
+
+def _enfoque_hoy(enfoque: str, musculos: list[str | None]) -> str:
+    """F8: "Tirón: espalda, bíceps y abdomen" con los músculos que QUEDARON hoy (si se omitió un ejercicio, el
+    título no nombra un músculo que hoy no se trabaja). Los títulos sin lista de músculos no cambian."""
+    if ":" not in enfoque:
+        return enfoque
+    nombres = list(dict.fromkeys(m.lower() for m in musculos if m))
+    cortos = {"core y abdomen": "abdomen", "glúteos y cadera": "glúteos"}
+    return f"{enfoque.split(':')[0]}: {reglas.lista([cortos.get(n, n) for n in nombres])}" if nombres else enfoque
 
 
 def _interpretar_elecciones_ia(para_ia: list[dict], datos: object) -> tuple[dict[str, tuple[str, str]], list[str]]:
@@ -276,6 +299,8 @@ def _con_pesos(db: Session, usuario: Usuario, sesion: SesionHoyOut, fecha: date)
     por eso no se guarda junto con la adaptación."""
     pedidos = [pesos_service.Pedido(db.get(Ejercicio, x.ejercicio.id), x.reps_min, x.reps_max, x.precaucion)
                for x in sesion.ejercicios]
-    pesos = pesos_service.sugerir(db, usuario, pedidos, fecha)
+    gym = db.get(Gym, sesion.gym_id) if sesion.gym_id else None
+    pesos = pesos_service.sugerir(db, usuario, pedidos, fecha,
+                                  tope_mancuernas_kg=pesos_service.tope_mancuernas([gym] if gym else []))
     for x in sesion.ejercicios:
         x.peso_sugerido = pesos.get(x.ejercicio.id)

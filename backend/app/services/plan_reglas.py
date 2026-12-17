@@ -9,6 +9,7 @@ Los esquemas y rangos son una propuesta inicial: los debe validar un entrenador 
 """
 import itertools
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from app.core.texto import sin_tildes
@@ -34,10 +35,14 @@ PLANTILLAS: dict[str, tuple[str, list[str]]] = {
     "completo_c": ("Cuerpo completo C", ["isquiotibiales", "pecho", "espalda", "cuadriceps", "hombros", "gluteos", "biceps", "core"]),
     "torso": ("Torso", ["pecho", "espalda", "hombros", "pecho", "espalda", "triceps", "biceps", "core"]),
     "pierna": ("Pierna", ["cuadriceps", "isquiotibiales", "gluteos", "cuadriceps", "pantorrillas", "gluteos", "isquiotibiales", "pantorrillas"]),
-    "empuje": ("Empuje: pecho, hombros y tríceps", ["pecho", "hombros", "pecho", "triceps", "hombros", "triceps", "pecho", "hombros"]),
-    "tiron": ("Tirón: espalda, bíceps y abdomen", ["espalda", "espalda", "biceps", "core", "espalda", "biceps", "core", "espalda"]),
+    "empuje": ("Empuje", ["pecho", "hombros", "pecho", "triceps", "hombros", "triceps", "pecho", "hombros"]),
+    "tiron": ("Tirón", ["espalda", "espalda", "biceps", "core", "espalda", "biceps", "core", "espalda"]),
     "core": ("Abdomen y core", ["core"] * 8),
 }
+# F8: estos días nombran sus músculos en el título ("Tirón: bíceps y abdomen"). El título se arma con los grupos que
+# QUEDARON después de filtrar por equipo y lesiones: nunca nombra un músculo que ese día no trabaja.
+PLANTILLAS_CON_GRUPOS = {"empuje", "tiron"}
+NOMBRE_CORTO_GRUPO = {"gluteos": "glúteos", "core": "abdomen"}  # "Core y abdomen" no se lee bien dentro de una lista
 # Por cantidad de días: esquemas en orden de preferencia. El segundo se usa si con el primero quedaría el mismo
 # grupo muscular en dos días seguidos (ej. cuerpo completo el lunes y el martes).
 ESQUEMAS: dict[int, list[tuple[str, list[str]]]] = {
@@ -77,6 +82,22 @@ TEXTO_OBJETIVO = {
 }
 SERIES_MAX_PRINCIPIANTE = 3
 
+# F7: como mucho 2 variantes del mismo movimiento por día (no 4 curls el mismo martes). El movimiento se deduce del
+# código del ejercicio dentro de su músculo (CURL_MARTILLO y CURL_PREDICADOR → bíceps/CURL); estas son excepciones.
+MAX_VARIANTES_MOVIMIENTO = 2
+MOVIMIENTO_POR_PREFIJO = {
+    "HACK_SQUAT": "SENTADILLA", "BELT_SQUAT": "SENTADILLA", "PIKE_PUSHUP": "PRESS", "ELEV_TALONES": "GEMELOS",
+}
+# F7: si las sesiones duran bastante menos que el tiempo disponible, se avisa cuánto duran.
+FRACCION_AVISO_DURACION = 0.75
+
+# F6: bloque de cardio al final de cada día, según el objetivo. Los minutos son una PROPUESTA: los define el entrenador.
+CARDIO_MINUTOS = {"bajar_grasa": 15, "resistencia": 15, "salud_general": 10}
+GRUPO_CARDIO = "cardio"
+# Primero lo de menor impacto (cuida rodillas y espalda); lo marcado con precaución va al final.
+ORDEN_CARDIO = ["BICICLETA_ESTATICA", "ELIPTICA", "CAMINATA_CINTA", "CAMINATA_RAPIDA", "TROTE_CINTA",
+                "TROTE_EN_EL_LUGAR", "REMO_ERGOMETRO", "SALTOS_TIJERA", "BURPEES"]
+
 # PG-27: palabras técnicas → lenguaje simple (si la IA las usa, se reemplazan).
 JERGA = {
     r"\bhipertrofia\b": "crecimiento muscular", r"\bRIR\b": "repeticiones de reserva", r"\bRPE\b": "nivel de esfuerzo",
@@ -98,6 +119,7 @@ class EjercicioInfo:
     dificultad: str
     categoria: str
     precaucion: bool = False  # PG-20: lesión en reintroducción en una zona donde pide cuidado
+    por_mancuerna: bool = False  # F2: el peso sugerido es el de cada mancuerna
 
 
 @dataclass
@@ -119,10 +141,12 @@ class Contexto:
     # Sprint 5: lo que ya levanta en ejercicios que hizo (nombre → "60 kg × 10"), para que la IA calibre los pesos
     # iniciales de los ejercicios nuevos.
     pesos_conocidos: dict[str, str] = field(default_factory=dict)
+    mancuernas_max_kg: float | None = None  # F2: la mancuerna más pesada de donde entrena (None = no se sabe)
     # Se calculan con `preparar`:
     esquema: str = ""
     plantilla_por_dia: dict[str, str] = field(default_factory=dict)
     n_ejercicios: int = MIN_EJERCICIOS
+    cardio_minutos: int = 0  # F6: minutos del bloque de cardio de cada día (0 = sin cardio)
 
 
 @dataclass
@@ -151,6 +175,13 @@ class PlanPropuesto:
     explicacion: str
     dias: list[DiaPlan]
     avisos: list[str] = field(default_factory=list)
+
+
+@dataclass
+class BloqueCardio:
+    """F6: cardio al final de cada día. `opciones`: códigos permitidos (equipo y lesiones), el preferido primero."""
+    minutos: int
+    opciones: list[str]
 
 
 # ---------------- Utilidades ----------------
@@ -233,9 +264,53 @@ def asignar_plantillas(dias: list[str]) -> tuple[str, dict[str, str]]:
 
 def preparar(ctx: Contexto) -> Contexto:
     ctx.dias = ordenar_dias(ctx.dias)
-    ctx.n_ejercicios = ejercicios_por_minutos(ctx.objetivo_tipo, ctx.nivel, ctx.minutos)
+    # F6: el cardio sale del mismo tiempo de la sesión, así la sesión completa entra en tus minutos.
+    ctx.cardio_minutos = CARDIO_MINUTOS.get(ctx.objetivo, 0) if opciones_cardio(ctx) else 0
+    ctx.n_ejercicios = ejercicios_por_minutos(ctx.objetivo_tipo, ctx.nivel, ctx.minutos - ctx.cardio_minutos)
     ctx.esquema, ctx.plantilla_por_dia = asignar_plantillas(ctx.dias)
     return ctx
+
+
+# ---------------- F6: cardio ----------------
+def opciones_cardio(ctx: Contexto) -> list[str]:
+    """Cardio permitido (por equipo y lesiones), el de menor impacto primero y lo de precaución al final."""
+    cardio = [e for e in ctx.permitidos.values() if e.grupo == GRUPO_CARDIO]
+    puesto = {c: i for i, c in enumerate(ORDEN_CARDIO)}
+    cardio.sort(key=lambda e: (e.precaucion, puesto.get(e.codigo, len(ORDEN_CARDIO)), e.codigo))
+    return [e.codigo for e in cardio]
+
+
+def bloque_cardio(ctx: Contexto) -> BloqueCardio | None:
+    if not ctx.cardio_minutos:
+        return None
+    return BloqueCardio(ctx.cardio_minutos, opciones_cardio(ctx))
+
+
+# ---------------- F7: variantes del mismo movimiento ----------------
+def movimiento(e: EjercicioInfo) -> tuple[str, str]:
+    """(músculo, movimiento): CURL_MARTILLO → ("biceps", "CURL")."""
+    especial = next((m for p, m in MOVIMIENTO_POR_PREFIJO.items() if e.codigo.startswith(p)), None)
+    return e.grupo, especial or e.codigo.split("_")[0]
+
+
+def cabe_movimiento(elegidos: list[EjercicioInfo], e: EjercicioInfo) -> bool:
+    """¿Se puede sumar `e` al día sin pasar de MAX_VARIANTES_MOVIMIENTO del mismo movimiento?"""
+    mov = movimiento(e)
+    return sum(1 for x in elegidos if movimiento(x) == mov) < MAX_VARIANTES_MOVIMIENTO
+
+
+# ---------------- F8: títulos y descripciones ----------------
+def _nombre_grupo_corto(ctx: Contexto, g: str) -> str:
+    return NOMBRE_CORTO_GRUPO.get(g, ctx.nombres_grupos.get(g, g).lower())
+
+
+def enfoque_del_dia(ctx: Contexto, dia: str, grupos: list[str]) -> str:
+    """El título del día. Empuje y tirón nombran sus músculos: solo los que el día realmente trabaja."""
+    clave = ctx.plantilla_por_dia[dia]
+    nombre = PLANTILLAS[clave][0]
+    if clave in PLANTILLAS_CON_GRUPOS and grupos:
+        return f"{nombre}: {lista([_nombre_grupo_corto(ctx, g) for g in grupos])}"
+    return nombre
 
 
 def candidatos_del_dia(ctx: Contexto, dia: str) -> dict[str, list[EjercicioInfo]]:
@@ -244,11 +319,18 @@ def candidatos_del_dia(ctx: Contexto, dia: str) -> dict[str, list[EjercicioInfo]
     return {g: sorted((e for e in ctx.permitidos.values() if e.grupo == g), key=lambda e: _puntaje(ctx, e)) for g in grupos}
 
 
+DIFICULTAD_NO_APTA = 3  # "difícil" para un principiante: se descarta antes que cualquier otra preferencia
+
+
 def _puntaje(ctx: Contexto, e: EjercicioInfo) -> tuple:
-    dificultad = {"principiante": {"facil": 0, "media": 1, "dificil": 3}, "intermedio": {"facil": 1, "media": 0, "dificil": 1},
+    """Orden de preferencia (menor = mejor). Decisión del 17/12/2026: donde hay equipo se prefieren máquinas y pesas
+    antes que el peso corporal, también para principiantes. Antes la dificultad iba primero y un principiante en un gym
+    completo recibía solo ejercicios con su cuerpo. Lo difícil para un principiante se sigue dejando al final."""
+    dificultad = {"principiante": {"facil": 0, "media": 1, "dificil": DIFICULTAD_NO_APTA},
+                  "intermedio": {"facil": 1, "media": 0, "dificil": 1},
                   "avanzado": {"facil": 2, "media": 0, "dificil": 0}}.get(ctx.nivel, {}).get(e.dificultad, 1)
     equipo = 1 if ctx.con_equipo and e.categoria == "sin_equipo" else 0
-    return (e.precaucion, dificultad, equipo, not e.multiarticular, e.codigo)
+    return (e.precaucion, dificultad >= DIFICULTAD_NO_APTA, equipo, dificultad, not e.multiarticular, e.codigo)
 
 
 # ---------------- Versión de solo reglas ----------------
@@ -265,7 +347,7 @@ def armar_con_reglas(ctx: Contexto, explicacion_extra: str = "") -> PlanPropuest
         for g in slots + slots:
             if len(elegidos) >= ctx.n_ejercicios:
                 break
-            opciones = [e for e in candidatos.get(g, []) if e not in elegidos]
+            opciones = [e for e in candidatos.get(g, []) if e not in elegidos and cabe_movimiento(elegidos, e)]
             if not opciones:
                 continue
             primero_del_grupo = all(x.grupo != g for x in elegidos)
@@ -283,8 +365,10 @@ def armar_con_reglas(ctx: Contexto, explicacion_extra: str = "") -> PlanPropuest
             ejercicios.append(EjercicioPlan(e.codigo, series, rmin, rmax, descanso, _motivo_reglas(ctx, e), e.precaucion))
         grupos = list(dict.fromkeys(e.grupo for e in elegidos))
         if len(ejercicios) < MIN_EJERCICIOS:
-            avisos.append(f"El {NOMBRES_DIAS[dia].lower()} tiene solo {len(ejercicios)} ejercicios: tus lesiones dejan pocas opciones para ese día.")
-        dias.append(DiaPlan(dia, enfoque, grupos, _explicacion_dia_reglas(ctx, enfoque, grupos, elegidos), ejercicios))
+            avisos.append(f"El {NOMBRES_DIAS[dia].lower()} tiene solo {len(ejercicios)} ejercicios: tu equipo y tus "
+                          "lesiones dejan pocas opciones para ese día.")
+        dias.append(DiaPlan(dia, enfoque_del_dia(ctx, dia, grupos), grupos,
+                            _explicacion_dia_reglas(ctx, enfoque, grupos, elegidos), ejercicios))
     return PlanPropuesto(explicacion=_explicacion_reglas(ctx, explicacion_extra), dias=dias, avisos=avisos)
 
 
@@ -297,8 +381,10 @@ def _motivo_reglas(ctx: Contexto, e: EjercicioInfo) -> str:
     return f"Complementa el trabajo de {grupo} de forma más aislada."
 
 
-def _explicacion_dia_reglas(ctx: Contexto, enfoque: str, grupos: list[str], elegidos: list[EjercicioInfo]) -> str:
-    texto = f"Día de {enfoque.lower()}: trabajas {lista([ctx.nombres_grupos.get(g, g).lower() for g in grupos])}."
+def _explicacion_dia_reglas(ctx: Contexto, nombre: str, grupos: list[str], elegidos: list[EjercicioInfo]) -> str:
+    """`nombre`: el de la plantilla ("Empuje", "Cuerpo completo A"). F8: los músculos se nombran una sola vez."""
+    nombre = nombre[:1].lower() + nombre[1:]
+    texto = f"Día de {nombre}: trabajas {lista([_nombre_grupo_corto(ctx, g) for g in grupos])}."
     if any(e.precaucion for e in elegidos):
         texto += " Los ejercicios marcados con precaución hazlos suave: tu lesión está en recuperación."
     return texto
@@ -356,10 +442,10 @@ def revisar_dia(d: DiaPlan, ctx: Contexto, errores: list[str], correcciones: lis
     `obligatorios`: grupos grandes que el día debe incluir para que la semana los cubra a todos (PG-23)."""
     r = RANGOS[ctx.objetivo_tipo]
     enfoque, slots = PLANTILLAS[ctx.plantilla_por_dia[d.dia]]
-    d.enfoque = enfoque  # el enfoque lo fijan las reglas
     grupos_permitidos = set(slots)
     vistos: set[str] = set()
     limpios: list[EjercicioPlan] = []
+    infos: list[EjercicioInfo] = []
     for ej in d.ejercicios:
         info = ctx.permitidos.get(ej.codigo)
         if info is None:
@@ -373,6 +459,11 @@ def revisar_dia(d: DiaPlan, ctx: Contexto, errores: list[str], correcciones: lis
             errores.append(f"{ej.codigo} está repetido el {NOMBRES_DIAS[d.dia]}")
             continue
         vistos.add(ej.codigo)
+        if not cabe_movimiento(infos, info):  # F7: leve, se quita la variante de más
+            correcciones.append(f"{ej.codigo}: ya hay {MAX_VARIANTES_MOVIMIENTO} variantes de ese movimiento el "
+                                f"{NOMBRES_DIAS[d.dia]}")
+            continue
+        infos.append(info)
         # PG-25: fuera de rango → se corrige al límite más cercano.
         s = min(max(ej.series, r["series"][0]), r["series"][1])
         if ctx.nivel == "principiante":
@@ -388,7 +479,9 @@ def revisar_dia(d: DiaPlan, ctx: Contexto, errores: list[str], correcciones: lis
     if len(limpios) > ctx.n_ejercicios:
         correcciones.append(f"{NOMBRES_DIAS[d.dia]}: se dejaron {ctx.n_ejercicios} ejercicios para que entre en tus minutos")
         limpios = limpios[: ctx.n_ejercicios]
-    posibles = len({e.codigo for g in grupos_permitidos for e in ctx.permitidos.values() if e.grupo == g})
+    # Lo que se puede llegar a poner ese día, respetando el tope de variantes por movimiento (F7).
+    por_movimiento = Counter(movimiento(e) for e in ctx.permitidos.values() if e.grupo in grupos_permitidos)
+    posibles = sum(min(n, MAX_VARIANTES_MOVIMIENTO) for n in por_movimiento.values())
     minimo = min(MIN_EJERCICIOS, posibles, ctx.n_ejercicios)
     if len(limpios) < minimo:
         errores.append(f"el {NOMBRES_DIAS[d.dia]} tiene {len(limpios)} ejercicios válidos y necesita al menos {minimo}")
@@ -397,10 +490,30 @@ def revisar_dia(d: DiaPlan, ctx: Contexto, errores: list[str], correcciones: lis
     faltan = [g for g in obligatorios if g not in d.grupos]
     if faltan:
         errores.append(f"el {NOMBRES_DIAS[d.dia]} debe incluir al menos un ejercicio de: {', '.join(faltan)}")
+    d.enfoque = enfoque_del_dia(ctx, d.dia, d.grupos)  # F8: el título lo fijan las reglas, con lo que quedó
     explicacion = lenguaje_simple(_max_lineas(d.explicacion))
     if explicacion != " ".join((d.explicacion or "").split()):
         correcciones.append(f"{NOMBRES_DIAS[d.dia]}: explicación acortada o simplificada")
+    if explicacion and grupos_ajenos(ctx, explicacion, d.grupos):
+        correcciones.append(f"{NOMBRES_DIAS[d.dia]}: la explicación nombraba músculos que ese día no trabaja")
+        explicacion = ""
     d.explicacion = explicacion or _explicacion_dia_reglas(ctx, enfoque, d.grupos, [ctx.permitidos[e.codigo] for e in limpios])
+
+
+def grupos_ajenos(ctx: Contexto, texto: str, grupos: list[str]) -> list[str]:
+    """F8: músculos que el texto nombra y el día no trabaja. Antes se quitan las zonas de lesión ("espalda baja",
+    "hombro"), que pueden nombrarse sin ser el músculo del día."""
+    limpio = f" {sin_tildes(texto)} "
+    for nombre in sorted(ctx.nombres_zonas.values(), key=len, reverse=True):
+        limpio = re.sub(rf"\b{re.escape(sin_tildes(nombre))}\b", " ", limpio)
+    ajenos = []
+    for g in ctx.nombres_grupos:
+        if g in grupos or g == GRUPO_CARDIO:
+            continue
+        nombres = {sin_tildes(ctx.nombres_grupos[g]), sin_tildes(_nombre_grupo_corto(ctx, g)), g}
+        if any(re.search(rf"\b{re.escape(n)}\b", limpio) for n in nombres if n):
+            ajenos.append(g)
+    return ajenos
 
 
 def validar(plan: PlanPropuesto, ctx: Contexto) -> Revision:
@@ -442,6 +555,66 @@ def validar(plan: PlanPropuesto, ctx: Contexto) -> Revision:
         correcciones.append("se agregó cómo se tuvo en cuenta la lesión")
     plan.explicacion = general
     return Revision(None if errores else plan, errores, correcciones)
+
+
+def _comunes(a: DiaPlan, b: DiaPlan) -> list[str]:
+    en_a = {e.codigo for e in a.ejercicios}
+    return [e.codigo for e in b.ejercicios if e.codigo in en_a]
+
+
+def _limite_comunes(a: DiaPlan, b: DiaPlan) -> int:
+    """F7: dos días no comparten más de la mitad de sus ejercicios."""
+    return min(len(a.ejercicios), len(b.ejercicios)) // 2
+
+
+def variar_semana(plan: PlanPropuesto, ctx: Contexto) -> list[str]:
+    """F7: si dos días comparten más de la mitad de los ejercicios, en el día posterior se cambian los repetidos por
+    otros permitidos del MISMO músculo (así siguen valiendo las reglas de días seguidos y grupos grandes). Empieza por
+    los accesorios del final para conservar los básicos. Si no hay alternativas, devuelve un aviso que lo explica."""
+    usados = Counter(e.codigo for d in plan.dias for e in d.ejercicios)
+    for i, b in enumerate(plan.dias):
+        for a in plan.dias[:i]:
+            for codigo in reversed(_comunes(a, b)):
+                if len(_comunes(a, b)) <= _limite_comunes(a, b):
+                    break
+                k = next(j for j, e in enumerate(b.ejercicios) if e.codigo == codigo)
+                info = ctx.permitidos[codigo]
+                resto = [ctx.permitidos[e.codigo] for j, e in enumerate(b.ejercicios) if j != k]
+                en_a = {e.codigo for e in a.ejercicios}
+                opciones = [c for c in ctx.permitidos.values()
+                            if c.grupo == info.grupo and c.codigo not in en_a and c not in resto and c.codigo != codigo
+                            and cabe_movimiento(resto, c)]
+                if not opciones:
+                    continue
+                opciones.sort(key=lambda c: (usados[c.codigo], c.precaucion, c.multiarticular != info.multiarticular,
+                                             _puntaje(ctx, c)))
+                nuevo = opciones[0]
+                series, rmin, rmax, descanso = prescripcion(ctx.objetivo_tipo, ctx.nivel, nuevo.multiarticular)
+                b.ejercicios[k] = EjercicioPlan(nuevo.codigo, series, rmin, rmax, descanso, _motivo_reglas(ctx, nuevo),
+                                                nuevo.precaucion)
+                usados[codigo] -= 1
+                usados[nuevo.codigo] += 1
+    avisos = []
+    for a, b in itertools.combinations(plan.dias, 2):
+        comunes = _comunes(a, b)
+        if len(comunes) > _limite_comunes(a, b):
+            avisos.append(f"El {NOMBRES_DIAS[a.dia].lower()} y el {NOMBRES_DIAS[b.dia].lower()} comparten "
+                          f"{len(comunes)} de {min(len(a.ejercicios), len(b.ejercicios))} ejercicios: con tu equipo y "
+                          "tus lesiones no hay más opciones para variar esos músculos.")
+    return avisos
+
+
+def aviso_duracion(plan: PlanPropuesto, ctx: Contexto) -> str | None:
+    """F7: si las sesiones duran bastante menos que tus minutos, se dice cuánto duran (en vez de callarlo)."""
+    if not plan.dias:
+        return None
+    minutos = [minutos_estimados(d.ejercicios) + ctx.cardio_minutos for d in plan.dias]
+    if max(minutos) >= ctx.minutos * FRACCION_AVISO_DURACION:
+        return None
+    rango = f"{min(minutos)}" if min(minutos) == max(minutos) else f"{min(minutos)} a {max(minutos)}"
+    return (f"Tus sesiones duran unos {rango} minutos de los {ctx.minutos} que tienes: con {ctx.n_ejercicios} "
+            "ejercicios por día cubres lo que necesita tu objetivo sin sobrecargarte. Si te sobra tiempo, alarga el "
+            "calentamiento o suma cardio suave al final.")
 
 
 def avisos_generales(ctx: Contexto) -> list[str]:

@@ -81,6 +81,7 @@ export interface EjercicioBreve {
 export interface PesoSugerido {
   peso_kg: number; reps: number; tipo: 'inicial' | 'subir' | 'mantener' | 'bajar' | 'retorno';
   origen: 'historial' | 'ia' | 'reglas'; texto: string;
+  unidad?: 'total' | 'por_mancuerna'; // F2: con mancuernas, el peso es el de cada una
 }
 export interface RutinaEjercicio {
   id: number; orden: number; ejercicio: EjercicioBreve; series: number; reps_min: number; reps_max: number;
@@ -95,7 +96,15 @@ export interface Plan {
   esquema_texto: string; objetivo_tipo: string; explicacion: string; avisos: string[];
   lesiones: { zona: string; nombre: string; estado: 'activa' | 'reintroduccion' }[]; ejercicios_excluidos: number;
   creada_at: string; duracion_ms: number; dias: RutinaDia[];
+  lugar?: LugarPlan | null; cardio?: Cardio | null; maquinas_fuera?: MaquinaFuera[];
 }
+// F4: dónde se entrena con el plan. Al generarlo, la app siempre lo pregunta.
+export type LugarEnvio = { tipo: 'gym'; gym_id: number } | { tipo: 'casa' };
+export interface LugarPlan { tipo: 'gym' | 'casa'; gym_id: number | null; nombre: string }
+// F6: bloque de cardio al final de cada día (la primera opción es la recomendada).
+export interface Cardio { minutos: number; opciones: { codigo: string; nombre: string; precaucion: boolean }[]; texto: string }
+// F5: máquina del gym que el plan no usa, con su motivo.
+export interface MaquinaFuera { nombre: string; motivo: string }
 export interface PlanEstado {
   plan: Plan | null; puede_generar: boolean; faltan: string[]; dias_sugeridos: DiaSemana[];
   regeneraciones_restantes: number; regeneraciones_max: number; perfil_cambio: boolean;
@@ -111,7 +120,7 @@ export interface SesionHoy {
   dia: DiaSemana; dia_nombre: string; enfoque: string; gym_id: number | null; gym_nombre: string | null;
   origen: 'ia' | 'reglas'; modelo: string | null; ejercicios: EjercicioHoy[]; cambios: number;
   omitidos: { nombre: string; motivo: string }[]; avisos: string[]; sugerir_fotos: boolean; minutos_estimados: number;
-  duracion_ms: number;
+  duracion_ms: number; cardio?: Cardio | null;
 }
 export interface Hoy {
   fecha: string; dia: DiaSemana; dia_nombre: string; plan_existe: boolean; es_dia_de_entreno: boolean;
@@ -171,4 +180,28 @@ export interface EjercicioDetalle extends EjercicioUsado { historial: VezEjercic
 export interface SesionPasadaEnvio {
   fecha: string; dia: DiaSemana; gym_id?: number;
   ejercicios: { ejercicio_id: number; series: { peso_kg: number; repeticiones: number }[] }[];
+}
+
+// ---------------- N5: horario del día ----------------
+export type TipoActividad = 'gym' | 'cardio' | 'comida' | 'otro';
+export type Momento = 'desayuno' | 'media_manana' | 'almuerzo' | 'merienda' | 'cena';
+export interface HorarioItemEnvio { hora: string; tipo: TipoActividad; comida?: Momento | null; titulo?: string | null; minutos?: number | null }
+export interface HorarioItem extends HorarioItemEnvio { id: number; comida: Momento | null; titulo: string | null; minutos: number | null }
+export interface Horario { dias: Record<DiaSemana, HorarioItem[]> }
+
+// ---------------- N4: dieta sugerida ----------------
+export interface PreferenciasDieta {
+  quiere_dieta: boolean; alergias: string[]; no_come: string[]; comidas_por_dia: 3 | 4 | 5;
+  presupuesto: 'bajo' | 'medio' | 'alto'; condicion_medica: boolean;
+}
+export interface PorcionDieta { codigo: string; texto: string; kcal: number; proteina_g: number }
+export interface ComidaDieta { momento: Momento; momento_nombre: string; plato: string; items: PorcionDieta[]; kcal: number; proteina_g: number }
+export interface DiaDieta { tipo: 'entreno' | 'descanso'; meta_kcal: number; kcal: number; proteina_g: number; comidas: ComidaDieta[] }
+export interface Dieta {
+  version: number; origen: 'ia' | 'reglas'; creada_at: string; explicacion: string; avisos: string[];
+  calorias_entreno: number; calorias_descanso: number; proteina_g: number; dias: DiaDieta[]; desactualizada: boolean;
+}
+export interface DietaEstado {
+  aviso: string; preferencias: PreferenciasDieta | null; dieta: Dieta | null; puede_generar: boolean; motivo: string | null;
+  alergenos: { codigo: string; nombre: string }[]; no_come: { codigo: string; nombre: string }[];
 }

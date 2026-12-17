@@ -151,7 +151,7 @@ export default function GymDetalle() {
 
       <section className="card stack" style={{ gap: 12 }}>
         <h2 style={{ fontSize: 16 }}>Implementos</h2>
-        <p className="muted" style={{ fontSize: 13.5 }}>Marca lo que hay, sin fotografiarlo. Los ejercicios con tu peso corporal siempre están disponibles.</p>
+        <p className="muted" style={{ fontSize: 13.5 }}>Marca lo que hay, sin fotografiarlo, incluidos los bancos: un ejercicio solo entra en tu plan si tu gym tiene todo lo que pide (ej. press de banca = barra + banco). Los ejercicios con tu peso corporal siempre están disponibles.</p>
         <div className="chips">
           {gym.lista_implementos.map(i => (
             <button key={i.codigo} type="button" className="chip" aria-pressed={i.marcado}

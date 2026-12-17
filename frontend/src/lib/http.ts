@@ -27,6 +27,31 @@ type Opciones = {
 
 const SIN_CONEXION = 'No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.';
 
+/**
+ * F10: el servidor gratuito se duerme y tarda hasta un minuto en despertar.
+ * Contamos las peticiones que llevan más de LENTA_MS sin respuesta para mostrar un aviso global.
+ */
+export const LENTA_MS = 4000;
+let lentas = 0;
+const oyentesLentas = new Set<() => void>();
+const avisarLentas = (delta: number) => { lentas += delta; oyentesLentas.forEach(f => f()); };
+export const servidorLento = {
+  suscribir: (f: () => void) => { oyentesLentas.add(f); return () => { oyentesLentas.delete(f); }; },
+  hayLentas: () => lentas > 0,
+};
+
+/** Ejecuta la promesa y, si tarda más de LENTA_MS, la cuenta como lenta hasta que termine. */
+async function vigilarLentitud<T>(p: Promise<T>): Promise<T> {
+  let marcada = false;
+  const t = setTimeout(() => { marcada = true; avisarLentas(1); }, LENTA_MS);
+  try { return await p; } finally { clearTimeout(t); if (marcada) avisarLentas(-1); }
+}
+
+/** Despierta el servidor apenas abre la app, para que el primer login no espere el arranque en frío. */
+export function despertarServidor() {
+  void vigilarLentitud(fetch(`${BASE_URL}/api/health`)).catch(() => {});
+}
+
 function errorDeRespuesta(status: number, datos: unknown): ApiError {
   const d = datos as { detail?: unknown; codigo?: string } | null;
   const msg =
@@ -44,10 +69,10 @@ export async function api<T>(ruta: string, { method = 'GET', body, conToken = tr
 
   let r: Response;
   try {
-    r = await fetch(`${BASE_URL}/api${ruta}`, {
+    r = await vigilarLentitud(fetch(`${BASE_URL}/api${ruta}`, {
       method, headers, body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: limiteMs ? AbortSignal.timeout(limiteMs) : undefined,
-    });
+    }));
   } catch (e) {
     if (e instanceof DOMException && e.name === 'TimeoutError') throw new ApiError(0, 'El servidor tardó demasiado en responder.', 'tiempo_agotado');
     throw new ApiError(0, SIN_CONEXION, 'sin_conexion');
